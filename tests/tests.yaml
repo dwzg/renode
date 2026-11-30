@@ -221,6 +221,7 @@
 - tests/unit-tests/sync_pc.robot
 - tests/unit-tests/instructions-counting.robot
 - tests/unit-tests/timer-reconfiguration.robot
+- tests/unit-tests/time-source-thread-execution.robot
 - tests/platforms/S32K388.robot
 - tests/unit-tests/bus-isolation.robot
 - tests/unit-tests/bus-performance.robot
