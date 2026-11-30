@@ -40,7 +40,7 @@ import time
 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 TELNET = re.compile(rb"\xff[\xfb-\xfe].|\xff[\xf0-\xfa]")
-PROMPT = re.compile(r"\(([^()\s]+)\) $")
+PROMPT = re.compile(r"\(([^()\n]+)\) $")
 
 
 class Monitor:
@@ -58,10 +58,13 @@ class Monitor:
         self.read_until_prompt(timeout)
 
     def read_until_prompt(self, timeout):
+        return self.read_until(lambda text: PROMPT.search(text), timeout)
+
+    def read_until(self, done, timeout):
         deadline = time.time() + timeout
         while True:
             text = self._clean(self.buf)
-            if PROMPT.search(text):
+            if done(text):
                 self.buf = b""
                 return text
             remaining = deadline - time.time()
@@ -75,14 +78,23 @@ class Monitor:
                 self.buf += chunk
 
     def cmd(self, command, timeout=600):
-        self.sock.sendall(command.encode() + b"\n")
-        out = self.read_until_prompt(timeout)
-        # drop the echoed command and the trailing prompt
-        lines = [l for l in out.splitlines() if l.strip()]
-        if lines and lines[0].strip().endswith(command.strip()):
-            lines = lines[1:]
-        if lines and PROMPT.search(lines[-1].strip() + " "):
-            lines = lines[:-1]
+        # The monitor can print a prompt more than once (e.g. after a long `RunFor`), so the end of the
+        # output is marked with an `echo` of a unique sentinel sent right after the command.
+        self.seq = getattr(self, "seq", 0) + 1
+        marker = f"@@renode-bench-{self.seq}@@"
+        sentinel = f'echo "{marker}"'
+        self.sock.sendall(command.encode() + b"\n" + sentinel.encode() + b"\n")
+        marker_line = re.compile(r"^" + re.escape(marker) + r"\s*$", re.M)
+
+        def done(text):
+            m = marker_line.search(text)
+            return m is not None and PROMPT.search(text[m.end():])
+
+        out = self.read_until(done, timeout)
+        out = out[:out.rfind(sentinel)] if sentinel in out else out
+        # drop the echoed command and prompt-only lines
+        lines = [l for l in out.splitlines() if l.strip() and not PROMPT.fullmatch(l.strip() + " ")]
+        lines = [l for l in lines if not l.strip().endswith(command.strip())]
         body = "\n".join(lines).strip()
         if "There was an error" in body or body.startswith("Could not"):
             raise RuntimeError(f"monitor command failed: {command!r}: {body}")

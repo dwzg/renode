@@ -18,6 +18,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SUITE="$1"; JSON="$2"; shift 2
 BUILDS=()
 for b in "$@"; do BUILDS+=(--build "$b"); done
+# per-build monitor commands, e.g. POST_BUILD='new:emulation SetGlobalSerialExecutionOnTimeSourceThread true'
+IFS=';' read -r -a PB <<< "${POST_BUILD:-}"
+for c in "${PB[@]:-}"; do [[ -n "$c" ]] && BUILDS+=(--post-build "$c"); done
 REPS="${REPS:-6}"
 W="$HERE/workloads"
 
@@ -46,10 +49,12 @@ w1)
         --post "emulation SetGlobalSerialExecution true" --post 'emulation SetGlobalQuantum "0.00002"'
     ;;
 w2)
-    bench "W2 MPU-heavy Cortex-M" --workload "$W/w2_mpu.resc" --warmup 0.5 --measure "${W2_MEASURE:-5}"
+    for m in 0 1; do
+        bench "W2 MPU context switch mode $m" --workload "$W/w2_mpu_ctxswitch_mode$m.resc" --warmup 0.5 --measure "${W2_MEASURE:-5}"
+    done
     ;;
 w3)
-    bench "W3 Cortex-A Linux boot" --workload "$W/w3_cortex_a.resc" --warmup 0 --measure "${W3_MEASURE:-10}"
+    bench "W3 Cortex-A53 Linux boot" --workload "$W/w3_cortex_a53_linux.resc" --warmup 0 --measure "${W3_MEASURE:-10}"
     ;;
 w4)
     for w in "$W"/w4_*.resc; do

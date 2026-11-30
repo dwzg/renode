@@ -36,6 +36,9 @@ H2 has no hardware PMU counters (`perf` works with `cpu-clock` sampling only).
 | W1a | `w1_ble_pair.resc` | 2 × nRF52840, Zephyr BLE HR central + peripheral over the BLE medium (`scripts/multi-node/nrf52840-ble-zephyr.resc` without analyzers) |
 | W1b | `w1_nrf_stm32_hub.resc` | nRF52840 (Zephyr BLE HR peripheral) + STM32H753 (Zephyr `uart_passthrough`), UART hub between nRF `uart0` and STM32 `usart2` |
 | W1s | `w1_single_central.resc`, `w1_single_peripheral.resc` | one machine of W1a alone |
+| W2 | `w2_mpu_ctxswitch_mode{0,1}.resc` | STM32F4 Discovery (Cortex-M4, PMSAv7), synthetic RTOS-like task switching ([source](tools/perf/workloads/src/mpu_ctxswitch/main.c)): 2 tasks with 4 private 1 KiB MPU regions each, ~4 000 switches per virtual second; mode 0 Zephyr-style (MPU disable, RNR/RBAR/RASR, enable), mode 1 FreeRTOS-MPU-style (RBAR with VALID + RASR, MPU stays enabled) |
+| W2z | `w2_mpu_userspace.resc`, `w2_mpu_mem_protect.resc` | Zephyr `userspace`/`mem_protect` ztests from `tests/unit-tests/mpu.robot`; too short (< 0.25 s virtual) to measure, used as correctness checks |
+| W3 | `w3_cortex_a53_linux.resc` | `scripts/single-node/cortex-a53-linux.resc` (coreboot + ATF + Linux, 4 × Cortex-A53) without analyzer |
 
 W1 settings: `emulation SetGlobalSerialExecution true`, `emulation SetGlobalQuantum "0.00002"` (20 µs) or `"0.0001"`
 (100 µs), warm-up 0.5 s, measured 8 s virtual.
@@ -112,12 +115,39 @@ Times are local (CET).
   `UnlatchAll` 7.4 %, `ExecuteSyncPhase` 6 %. Logging is minor (~550 warnings per virtual second).
 - **19:00** Micro-optimisations of the sync round (infrastructure `perf/integration`, 7 commits). Change 1 alone
   (MonitorCondition fast path) on H1: 2.92 ± 0.07 vs 2.95 ± 0.17 — within noise. All 7: **3.18 ± 0.06 vs
-  2.83 ± 0.12 (+12.4 %)** on H1; on H2 3.26 ± 0.23 vs 2.66 ± 0.22 (+23 %). Per-round allocations drop from 28 to ~8
-  (remaining: MMIO paths).
+  2.83 ± 0.12 (+12.4 %)** on H1; on H2 3.26 ± 0.23 vs 2.66 ± 0.22 (+23 %). Allocations drop from 72.5 to 13.7 MB per virtual
+  second (1.45 KB → 0.27 KB per round; gen-0 GCs 93 → 18 in the measured 8 s).
 - **19:20** Re-profile after micro-optimisations: Monitor enter/exit ~23 % of active time (the per-handle lock is
   taken alternately by the master and the CPU thread, so its cache line moves between cores on every acquire);
   hand-off latency ~28 % of wall. What remains is structural.
 - **19:40** Structural change: **execute CPUs on the time source thread in serial execution** (opt-in,
-  `emulation SetGlobalSerialExecutionOnTimeSourceThread true`). Design, see "Serial execution on the time source
-  thread" below. W1a 20 µs: H1 **4.28 ± 0.30 vs 2.90 ± 0.08 (1.47×)**; H2 **5.22 ± 0.16 vs 2.66 ± 0.22 (1.97×)**
+  `emulation SetGlobalSerialExecutionOnTimeSourceThread true`). Design: see "Serial execution on the time source
+  thread" above. W1a 20 µs: H1 **4.28 ± 0.30 vs 2.90 ± 0.08 (1.47×)**; H2 **5.22 ± 0.16 vs 2.66 ± 0.22 (1.97×)**
   (n=6, interleaved). In the H2 profile the CPU threads are idle and 98.8 % of the work runs on the master thread.
+- **20:00** Correctness of the micro-optimisations and the inline execution:
+  - Infrastructure NUnit tests (`UnitTests.csproj`): 609 passed, 6 skipped, 0 failed.
+  - Determinism tool [`tools/perf/determinism.py`](tools/perf/determinism.py): runs a workload for a fixed virtual
+    time and records UART output, executed instructions and PC of every CPU, and a SHA-256 of a RAM range of every
+    machine. **Pristine v1.17.0 is not reproducible run to run unless the seed is fixed** (`emulation SetSeed`),
+    so all checks fix it.
+  - First result: micro-optimisations (c1, c7) and the inline build with the option off are bit-identical to
+    v1.17.0; **inline on was not** (12 966 329 vs 12 964 784 instructions after 5 s). Cause:
+    `PseudorandomNumberGenerator` keeps one generator per thread, seeded with the thread's *name*; executed on the
+    master thread, both CPUs drew from the master's stream. Fix: `OverrideCurrentThreadStream`, used during inline
+    execution (the CPU uses its own thread's stream). After the fix: **bit-identical** for W1a 5 s and 20 s at 20 µs
+    and 100 µs, and W1b 3 s (nRF52840 + STM32H753, UART hub, both UARTs).
+  - Bench client bug found on the way: the monitor can print an extra prompt after a long `RunFor`, which shifted
+    command outputs by one; the client now ends every command with an `echo` sentinel.
+- **20:20** Full W1 suite on H1 (n=6), see table "Results". Inline: 1.53× (20 µs pair), 1.46× (100 µs pair),
+  1.35–1.38× (single machines), 1.36× (W1b, compute-bound; the waiting threads no longer spin on other cores).
+- **20:30** W2: the Zephyr MPU ztests finish within 0.25 s virtual (0.5–0.9 s wall, mostly start-up), so they can't
+  show MPU overhead. Wrote a small public synthetic workload instead (see Workloads).
+- **20:40** tlib PMSAv7/PMSAv8 (`perf/mpu-tlb-flush`): no flush on RNR writes; flush on region writes only when the
+  value changes (PMSAv7: and the MPU is enabled). W2 mode 0 2.43 ± 0.03 vs 2.14 ± 0.03 (+13.5 %), mode 1
+  2.65 ± 0.03 vs 2.30 ± 0.01 (+15.0 %). Profile (H2, CPU thread): memset + tlb_flush 4.7 % → 1.25 % (mode 0),
+  5.1 % → 2.8 % (mode 1); the gain is larger because every full flush also forces TLB and jump-cache refills.
+- **21:00** Second tlib commit: flush only the pages affected by a changed region (old and new range, plus the
+  page of the unaligned base; full flush above 64 pages), and no flush when *disabling* the MPU (every access is
+  allowed then, so cached entries stay valid). W2 cumulative: mode 0 **+15.6 %** (2.52 ± 0.03 vs 2.18 ± 0.08),
+  mode 1 **+17.2 %** (2.74 ± 0.03 vs 2.34 ± 0.03); bit-identical (UART, RAM hash, instruction count, 3 s).
+  `tests/unit-tests/mpu.robot` + `tests/platforms/ARMv8M.robot`: 9/9 OK.
