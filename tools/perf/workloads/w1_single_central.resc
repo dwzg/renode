@@ -1,0 +1,11 @@
+# W1 single: one nRF52840 from w1_ble_pair.resc (central only). Quantum set by the caller.
+using sysbus
+$central_bin?=@https://dl.antmicro.com/projects/renode/nrf52840--zephyr-bluetooth_central_hr.elf-s_3380332-316e27f81dcda3c2b0e7f2c3516001e7b27ad051
+$peripheral_bin?=@https://dl.antmicro.com/projects/renode/nrf52840--zephyr-bluetooth_peripheral_hr.elf-s_3217940-7b59adc9629f8be90067b131e663a13d2d4bb711
+
+emulation CreateBLEMedium "wireless"
+
+mach create "central"
+machine LoadPlatformDescription @platforms/cpus/nrf52840.repl
+connector Connect sysbus.radio wireless
+sysbus LoadELF $central_bin
