@@ -60,6 +60,9 @@ mean ± sd):
 | Cortex-A9 compute loop, PMU off / on / with overflow IRQs (n=6) | 2.18 / 2.10 / 1.79 | 2.21 / 2.12 / 1.82 | +1–2 % (within noise) |
 | nRF52840 Zephyr shell, idle (n=6) | 13.9 ± 0.6 | 13.1 ± 1.0 | within noise |
 
+In an arm64 Linux VM on the same machine (n=6): Zedboard Linux and HiFive Unleashed Linux +16–18 % together with
+proposal 7, which contributes little to them on macOS.
+
 **Testing:** guest-visible results bit-identical to pristine `master` (UART output, executed instructions and PC
 of every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for 14 configurations: BLE pair at 20 µs and
 100 µs, single nRF52840s, nRF52840 + STM32H753, Cortex-M MPU and Cortex-A9 PMU workloads, Cortex-A53 SMP Linux

@@ -60,6 +60,9 @@ Step by step on the first workload (each n=6, measured against the previous step
 Against unmodified `master` the same workload goes from 0.264 ± 0.001 to 0.572 ± 0.010 (2.17×) with all proposals
 and CPUs on the time source thread, and from 0.266 ± 0.001 to 0.356 ± 0.004 (1.34×) with no option enabled.
 
+In an arm64 Linux VM on the same machine the first workload goes from 0.334 ± 0.014 to 0.533 ± 0.009 (+60 %,
+together with proposal 6; n=6): locks and thread-static accesses are more expensive there.
+
 **Testing:** UnitTests.csproj (635 tests: 629 passed, 6 skipped); Robot: all suites of `tests/unit-tests` plus NRF52840,
 STM32F4_Discovery, Zedboard, ARMv8M, ARMv8M-TrustZone, ARMv8A-Linux, ARMv8R, ARMv8R-PMSA, HiFive_Unleashed, STM32H7
 and nucleo_h753zi platform suites (1182 tests, default execution mode: all pass except `Zedboard.Should Ping Over Vmnet Helper`, which needs a host helper and fails without the change as well); `sysbus.robot` covers locked ranges (globally, per CPU, partial
