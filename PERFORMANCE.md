@@ -5,7 +5,65 @@ Baseline: tag `v1.17.0` (renode `ab721d88`, renode-infrastructure `066a7f13c`, t
 
 ## Summary
 
-_(filled in at the end)_
+Seven topics, each a branch on upstream `master` in the `dwzg` forks, each with issue and PR text in
+[`perf-proposals/`](perf-proposals). Nothing was opened upstream. Numbers: upstream `master`, Apple M1, native macOS,
+steady state, mean ± sd, n=6 (full tables in "Results").
+
+| # | Topic (repo, branch) | Default behaviour | Effect |
+|---|---|---|---|
+| 1 | Sync-round overhead (infrastructure `topic/time-sync-round-overhead`, 9 commits) | unchanged, no option | single nRF52840 at 20 µs 4.8 → 7.9 (1.6×); allocations −81 % (72.5 → 13.7 MB per virtual second on 1.17.0) |
+| 2 | Execute CPUs on the time source thread (infrastructure `topic/serial-execution-on-time-source-thread`, stacked on 1, 7 commits) | **opt-in** `emulation SetGlobalSerialExecutionOnTimeSourceThread true` | BLE pair, serial, 20 µs: 0.92 → 9.1 (**10×**; 2.2× on 1.17.0); 10 µs (live link): 0.47 → 4.9 (10.5×); single machines 3.3–5.5× |
+| 5 | Idle quantum (infrastructure `topic/idle-quantum`, stacked on 2, 5 commits; tlib `topic/is-idle-export`) | **opt-in** `emulation SetGlobalIdleQuantum "0.001"` | BLE pair 20 µs 0.92 → 50.7 (**55×**), 10 µs (live link) 0.47 → 43.9 (94×); nRF52840 shell demo 6.6 → 42.8 |
+| 3 | MPU writes without needless TLB flushes (tlib `topic/arm-mpu-tlb-flush`, 2 commits) | unchanged, no option | MPU-heavy Cortex-M +16–17 % |
+| 4 | PMU block-header fix (tlib `topic/arm-pmu-block-header`, 2 commits) | unchanged, no option | 32-bit Cortex-A/R: +14 % with the PMU **off** (the helper was called for every block by mistake), +4–10 % with it on |
+| 6 | No address translation when marking TBs dirty (tlib `topic/mark-tbs-dirty-walk`, 1 commit) | unchanged, no option | **Zedboard Linux +20 %, Cortex-A53 Linux boot +14 %, HiFive Unleashed Linux +11 %**, STM32H753 polling a UART +17 %, MPU workload +3 % |
+| 7 | Cheaper peripheral accesses: no allocations, no locked-range lookup when nothing is locked (infrastructure `topic/bus-access-allocations`, 5 commits) | unchanged, no option | register-polling guest (STM32H753 UART) **+30 %**; allocations 1698 → 122 MB per virtual second; MPU workload +1.5 % |
+
+Targets:
+
+- **Multi-machine, serial, 20 µs: ≥ 2× — reached** for both W1 workloads, with the opt-in of topic 2: BLE pair
+  10× on `master` (2.2× on 1.17.0) and far more with topic 5; nRF52840 + STM32H753 UART hub **2.17×** (topics 2, 6
+  and 7 together). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.34× — not reached.
+- **MPU-heavy Cortex-M: done** (no flush on region-number writes or unchanged values; only affected pages flushed).
+- **Cortex-A boot: partly.** PMU counting is cheaper and no longer runs when the PMU is off. Cheaper block
+  preparation was tried and **rejected** (slower). The public Cortex-A53 Linux boot gains nothing from topics 1–5
+  (tlib has no PMU counting for AArch64) but **+14 % from topic 6**: every slow-path store (all peripheral writes)
+  translated its address again with a full page-table walk; Zedboard (Cortex-A9) Linux gains +20 %.
+- **Semantics:** all kept changes are bit-identical to the unchanged code on every workload (UART output, executed
+  instructions and PC per CPU, RAM hash; fixed seed), including both options.
+
+Not reached / not measured:
+
+- **x86-64: not measured** (no host). **Linux arm64:** only in a VM on the same M1; see "Results".
+- The Linux boot workloads gain 11–20 % (topic 6), far from 2×; they remain bound by translation and the MMU.
+- The reported 20 % in `helper_prepare_block_for_execution` is untouched.
+
+Needs your decision:
+
+1. **Whether to propose the opt-ins as defaults.** Topic 2 is safe by construction (it falls back to the CPU thread
+   whenever it cannot prove the thread is parked) but changes which thread runs CPU code; I kept it opt-in.
+   Topic 5 changes how fast host input is seen (≤ `IdleQuantum`) and the number of sync points.
+2. **Order of the PRs.** 1 → 2 → 5 are stacked (2 uses `MonitorCondition.HasWaiters` from 1); 3, 4, 6, 7 and the
+   tlib part of 5 are independent. Topic 5 needs the tlib export merged first to have any effect. My suggestion:
+   start with 6 (one commit in tlib, no option, the widest effect: every platform with peripherals), then 7, 3, 4,
+   then the time-framework series.
+3. **The upstream regression** on `master` for small quanta (BLE pair 3.80 on 1.17.0 → 0.92; commit 8a9ad433d)
+   is worth reporting on its own, and so is the **race when single-stepping several CPUs under serial execution**
+   (`hst-delayed-cpu-registration` hangs in 13 of 15 runs on pristine `master` with serial execution forced).
+4. **The forks are public** (`dwzg/renode`, `dwzg/renode-infrastructure`, `dwzg/tlib`); GitHub has no private forks
+   of public repositories, so everything pushed is visible.
+5. Commit messages have no `[#NNNN]` issue numbers yet (they need the upstream issues), and the CLA is yours to sign.
+6. **Which quantum is the reference for the BLE workload.** The task says 20 µs; with the public Zephyr samples
+   the BLE link only comes up at 10 µs (also on pristine `master`), so at 20 µs the pair merely scans/advertises.
+   Both are measured and both gain about the same (10× inline; 55× / 94× with the idle quantum). If your own
+   firmware links at 20 µs, a run of `tools/perf/suite.sh w1-quick` with it would be the number to quote upstream.
+7. New commits made in this session carry `Co-Authored-By` / `Claude-Session` trailers (the Robot test and the
+   `perf/benchmarks` commits, topics 6 and 7); the commits of topics 1–5 do not. Strip or add as you prefer before
+   proposing.
+8. **Commit identity.** Git has no `user.name`/`user.email` configured on this machine, so every commit on the
+   topic branches carries the automatically derived `<login>@<hostname>` address — already pushed to the public
+   forks. Before proposing anything, set the identity you want (it must match the CLA) and let me rewrite the
+   authors, or do it with `git rebase --exec 'git commit --amend --reset-author --no-edit'`.
 
 ## Hosts
 
@@ -13,6 +71,7 @@ _(filled in at the end)_
 |---|---|---|---|---|
 | H1 `mac` | Apple M1 (4 P + 4 E cores), 16 GB, fanless MacBook Air | macOS 27.0 arm64, native | .NET SDK 8.0.428 (`~/.dotnet`) | primary timing |
 | H2 `vm` | same M1, OrbStack VM, 7 vCPUs, 8 GB | Ubuntu 24.04 arm64, kernel 7.0 (OrbStack) | .NET 8.0.34 (Ubuntu package) | `perf` profiling, secondary timing |
+| H1 `mac`, `master` | same | same | .NET SDK 10.0.404 (`master` targets `net10.0`) | timing on `master` |
 | x86-64 | – | – | – | **not available**: no native x86-64 host; Rosetta/emulated numbers would be meaningless for a JIT emulator |
 
 H2 has no hardware PMU counters (`perf` works with `cpu-clock` sampling only).
@@ -27,6 +86,15 @@ H2 has no hardware PMU counters (`perf` works with `cpu-clock` sampling only).
   A `--mode sample` variant reads `machine ElapsedVirtualTime` over a wall-clock window instead.
 - Builds are interleaved A B B A A B … so slow host drift spreads evenly. Results: mean ± sample standard deviation,
   n ≥ 3 (usually 6). A change counts only when the difference of means exceeds the larger standard deviation.
+- **Warm-up matters more than anything else**: .NET tiered compilation needs several wall seconds; capacity of W1a
+  per 2 s virtual segment from reset is 1.5, 2.1, 2.3, 3.7, 3.7 … (v1.17.0). The suite
+  ([`tools/perf/suite.sh`](tools/perf/suite.sh)) warms up for 12 s virtual (W1) or 6 s (W2/W3) **and** at least 8 s
+  of wall time; fast configurations pass the virtual warm-up in about a second. Boot-type workloads (W3 Linux, W4)
+  are measured from reset on purpose. Numbers in the log before "22:10" used a 0.5 s warm-up and under-report
+  steady state.
+- Determinism: [`tools/perf/determinism.py`](tools/perf/determinism.py) compares UART output, executed instructions
+  and PC of every CPU and a SHA-256 of RAM at a fixed virtual time. Always with `emulation SetSeed`: pristine Renode
+  is not reproducible run to run otherwise, and never for multi-CPU machines in parallel execution.
 - Workloads in [`tools/perf/workloads`](tools/perf/workloads); binaries are the public ones used by Renode's own demos.
 
 ## Workloads
@@ -40,8 +108,170 @@ H2 has no hardware PMU counters (`perf` works with `cpu-clock` sampling only).
 | W2z | `w2_mpu_userspace.resc`, `w2_mpu_mem_protect.resc` | Zephyr `userspace`/`mem_protect` ztests from `tests/unit-tests/mpu.robot`; too short (< 0.25 s virtual) to measure, used as correctness checks |
 | W3 | `w3_cortex_a53_linux.resc` | `scripts/single-node/cortex-a53-linux.resc` (coreboot + ATF + Linux, 4 × Cortex-A53) without analyzer |
 
-W1 settings: `emulation SetGlobalSerialExecution true`, `emulation SetGlobalQuantum "0.00002"` (20 µs) or `"0.0001"`
-(100 µs), warm-up 0.5 s, measured 8 s virtual.
+W1 settings: `emulation SetGlobalSerialExecution true`, `emulation SetGlobalQuantum "0.00002"` (20 µs), `"0.0001"`
+(100 µs) or `"0.00001"` (10 µs, suite `w1-live`: the only one of the three at which the BLE link is established),
+warm-up ≥ 12 s virtual and ≥ 8 s wall, measured 8 s virtual.
+
+## Results
+
+Capacity = virtual seconds per wall second, mean ± sample sd, interleaved runs. H1 = Apple M1, native macOS.
+"all topics" = every proposal applied, no option enabled. "inline" = `emulation SetGlobalSerialExecutionOnTimeSourceThread true`.
+"idle" = inline + `emulation SetGlobalIdleQuantum`. Raw data: [`perf-results/`](perf-results).
+
+### Upstream `master` (renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673), H1, .NET 10
+
+Steady state (W1: ≥ 12 s virtual and ≥ 8 s wall warm-up; W2/W3: ≥ 6 s virtual and ≥ 8 s wall), n=6:
+
+| Workload | `master` | all topics | inline | idle 1 ms | idle 10 ms |
+|---|---|---|---|---|---|
+| W1a BLE pair, serial, **10 µs (live link)** | 0.466 ± 0.003 | 0.484 ± 0.001 (1.04×) | 4.91 ± 0.04 (**10.5×**) | 43.9 ± 0.9 (**94×**) | 49.6 ± 0.6 (107×) |
+| W1a BLE pair, serial, 20 µs | 0.915 ± 0.004 | 0.952 ± 0.003 (1.04×) | 9.12 ± 0.27 (**10×**) | 50.7 ± 0.9 (**55×**) | 58.4 ± 1.4 (64×) |
+| W1a BLE pair, serial, 100 µs | 4.36 ± 0.10 | 4.23 ± 0.10 | 30.0 ± 0.4 (6.9×) | 56.4 ± 1.2 (13×) | 63.2 ± 4.1 |
+| W1s central alone, 20 µs | 3.35 ± 0.98 | 7.86 ± 0.49 | 18.4 ± 0.1 (5.5×) | 142 ± 1 (42×) | 160 ± 19 |
+| W1s peripheral alone, 20 µs | 5.20 ± 1.37 | 8.13 ± 0.53 | 17.6 ± 0.1 (3.4×) | 99.5 ± 0.9 (19×) | 112 ± 2 |
+| W1b nRF52840 + STM32H753 hub, 20 µs | 0.266 ± 0.002 | 0.266 ± 0.004 | 0.371 ± 0.005 (1.40×) | 0.371 ± 0.002 | 0.365 ± 0.005 |
+| W2 MPU, Zephyr-style | 2.12 ± 0.01 | 2.49 ± 0.01 (1.17×) | 3.39 ± 0.01 (1.60×) | 3.35 ± 0.00 | – |
+| W2 MPU, FreeRTOS-MPU-style | 2.32 ± 0.01 | 2.70 ± 0.01 (1.16×) | 3.84 ± 0.01 (1.66×) | 3.79 ± 0.01 | – |
+| W3 Cortex-A9, PMU off | 1.92 ± 0.11 | 2.18 ± 0.09 (1.14×) | 2.93 ± 0.01 (1.53×) | 2.90 ± 0.01 | – |
+| W3 Cortex-A9, PMU counters on | 1.90 ± 0.11 | 2.08 ± 0.06 (1.10×) | 2.78 ± 0.01 (1.46×) | 2.76 ± 0.00 | – |
+| W3 Cortex-A9, PMU + overflow IRQs | 1.75 ± 0.02 | 1.81 ± 0.00 (1.04×) | 2.28 ± 0.00 (1.31×) | 2.23 ± 0.07 | – |
+
+From reset (boot-type, no warm-up by design), n=4:
+
+| Workload | `master` | all topics | inline | idle 1 ms | idle 10 ms |
+|---|---|---|---|---|---|
+| W3 Cortex-A53 Linux boot to login (2 s virtual, 4 CPUs, parallel) | 0.306 ± 0.006 | 0.306 ± 0.004 | 0.310 ± 0.006 | 0.304 ± 0.009 | – |
+| W4 nRF52840 Zephyr shell (3 s) | 6.55 ± 0.88 | 12.6 ± 1.8 (1.8×) | 21.4 ± 0.2 (3.3×) | 42.8 ± 0.4 (6.5×) | 48.9 ± 0.1 |
+| W4 Zedboard Linux (3 s) | 0.451 ± 0.006 | 0.462 ± 0.001 (1.04×) | 0.499 ± 0.006 (1.11×) | 0.501 ± 0.004 | 0.498 ± 0.001 |
+| W4 HiFive Unleashed Linux (3 s) | 0.281 ± 0.018 | 0.299 ± 0.007 | 0.306 ± 0.011 | 0.293 ± 0.007 | 0.303 ± 0.011 |
+
+Topic 6 (tlib `topic/mark-tbs-dirty-walk`) on top of all of the above, no option enabled except inline for the
+hub (n=6; A53 n=4):
+
+| Workload | before | after | |
+|---|---|---|---|
+| W4 Zedboard Linux (3 s) | 0.474 ± 0.001 | 0.570 ± 0.009 | **1.20×** |
+| W3 Cortex-A53 Linux boot (2 s, 4 CPUs) | 0.314 ± 0.007 | 0.358 ± 0.006 | **1.14×** |
+| W4 HiFive Unleashed Linux (3 s) | 0.306 ± 0.008 | 0.340 ± 0.015 | 1.11× |
+| W1b nRF52840 + STM32H753 hub, 20 µs, inline | 0.372 ± 0.004 | 0.437 ± 0.004 | **1.17×** |
+| W2 MPU, Zephyr-style / FreeRTOS-MPU-style | 2.50 ± 0.01 / 2.71 ± 0.02 | 2.57 ± 0.01 / 2.78 ± 0.01 | 1.03× |
+| W3 Cortex-A9, PMU off / on / + IRQs | 2.18 ± 0.09 / 2.10 ± 0.05 / 1.79 ± 0.04 | 2.21 ± 0.01 / 2.12 ± 0.01 / 1.82 ± 0.00 | +1–2 %, within noise |
+| W4 nRF52840 Zephyr shell (3 s) | 13.9 ± 0.6 | 13.1 ± 1.0 | within noise |
+
+Topic 7 (infrastructure `topic/bus-access-allocations`) on top of that, and the total against pristine `master`
+(n=6; A53 n=4; no option enabled unless noted):
+
+| Workload | `master` | topics 1–6 | topics 1–7 | total |
+|---|---|---|---|---|
+| W1b nRF52840 + STM32H753 hub, 20 µs, inline | 0.264 ± 0.001 | 0.439 ± 0.006 | 0.572 ± 0.010 | **2.17×** |
+| W1b hub, 20 µs, no option | 0.266 ± 0.001 | – | 0.356 ± 0.004 | 1.34× |
+| W4 Zedboard Linux (3 s) | 0.449 ± 0.005 | 0.563 ± 0.008 | 0.572 ± 0.009 | **1.27×** |
+| W3 Cortex-A53 Linux boot (2 s, 4 CPUs) | 0.301 ± 0.004 | 0.354 ± 0.007 | 0.360 ± 0.020 | 1.20× |
+| W4 HiFive Unleashed Linux (3 s) | 0.296 ± 0.011 | 0.348 ± 0.015 | 0.338 ± 0.018 | 1.14× |
+| W4 nRF52840 Zephyr shell (3 s) | 6.76 ± 0.97 | 14.8 ± 1.7 | 15.2 ± 0.9 | 2.2× |
+| W2 MPU, Zephyr-style | 2.11 ± 0.01 | 2.57 ± 0.01 | 2.61 ± 0.01 | 1.24× |
+| W2 MPU, FreeRTOS-MPU-style | 2.28 ± 0.02 | 2.78 ± 0.01 | 2.81 ± 0.01 | 1.23× |
+| W3 Cortex-A9, PMU off / on / + IRQs | 1.92 / 1.91 / 1.75 | 2.21 / 2.12 / 1.82 | 2.21 / 2.10 / 1.82 | 1.15× / 1.10× / 1.04× |
+
+Topic 7 step by step on the hub (inline; each step against the previous one, n=6): registers + tag search +
+thread-local 0.437 → 0.488 (+11.6 %, allocations 1698 → 864 MB per virtual second); pause-guard marker +2.7 %
+(747 MB); range collection +4.4 % (122 MB); locked-range fast path and one dictionary lookup less +13.2 %.
+
+(Single machines run in the default parallel mode; inline applies to a single sink. The W1 "all topics" column is
+from the first run of the suite, the other columns from the second run with the wall-clock warm-up.)
+
+**The 20 µs BLE rows are not a live link.** At a 20 µs quantum the peripheral never sees the connection request —
+on pristine `master` as well, serial or parallel; the upstream demo sets 10 µs and says the BLE stack requires it.
+The central reports `Connected`, the peripheral keeps advertising, no notifications flow. Those rows therefore
+measure a scanning/advertising pair (what was specified: serial, 20 µs), the 10 µs row a connected pair exchanging
+heart-rate notifications (14.2 M + 14.5 M instructions in 20 virtual seconds, i.e. the CPUs are idle > 99 % of the
+time either way). Results are bit-identical to pristine `master` in both cases.
+
+`master` regressed against 1.17.0 for W1a on this host (0.92 vs 3.80): `MonitorCondition` waiters now block
+(`Monitor.Wait`) after a short spin instead of spinning with `SemaphoreSlim` (8a9ad433d, "Block instead of yielding on
+a loaded host"), so every hand-off is a kernel wake-up.
+
+### v1.17.0, H1, .NET 8 (steady state, n=6)
+
+| Workload | v1.17.0 | all topics | inline |
+|---|---|---|---|
+| W1a BLE pair, serial, 20 µs | 3.80 ± 0.06 | 4.61 ± 0.07 (1.21×) | 8.22 ± 0.16 (**2.17×**) |
+| W1a BLE pair, serial, 100 µs | 11.9 ± 2.1 | 12.5 ± 1.5 | 13.8 ± 3.2 (noise) |
+| W1s central alone, 20 µs | 7.88 ± 0.15 | 9.73 ± 0.13 (1.24×) | 15.9 ± 2.5 (2.0×) |
+| W1s peripheral alone, 20 µs | 7.72 ± 0.11 | 9.59 ± 0.10 (1.24×) | 16.0 ± 0.6 (2.1×) |
+| W1b nRF52840 + STM32H753 hub, 20 µs | 0.226 ± 0.001 | 0.230 ± 0.002 | 0.312 ± 0.002 (1.38×) |
+| W2 MPU, Zephyr-style | 2.40 ± 0.00 | 2.67 ± 0.01 (1.11×) | 3.44 ± 0.01 (1.44×) |
+| W2 MPU, FreeRTOS-MPU-style | 2.56 ± 0.01 | 3.10 ± 0.02 (1.21×) | 3.74 ± 0.01 (1.46×) |
+| W3 Cortex-A9, PMU off / on / + IRQs | 2.10 / 2.09 / 1.85 | 2.34 / 2.32 / 1.90 | 2.87 / 2.76 / 2.30 |
+
+(On 1.17.0 the inline columns for single machines were measured with serial execution set; the idle quantum was
+developed on `master` only.)
+
+### Linux arm64 (H2, OrbStack VM on the same M1), upstream `master`, .NET 10
+
+Same builds, same method (steady state, n=6; W4 from reset, n=4). A VM on the same CPU, not an independent machine:
+thread wake-ups are much more expensive here than on native macOS, so the unchanged code is slower and the gain from
+not handing over between threads is larger.
+
+| Workload | `master` | all topics | inline | idle 1 ms |
+|---|---|---|---|---|
+| W1a BLE pair, serial, 20 µs | 0.294 ± 0.006 | 0.317 ± 0.002 (1.08×) | 13.7 ± 1.1 (**47×**) | 57.7 ± 1.3 (196×) |
+| W1a BLE pair, serial, 100 µs | 1.42 ± 0.02 | 1.53 ± 0.01 (1.08×) | 40.0 ± 2.1 (28×) | 64.4 ± 1.6 (45×) |
+| W1s central alone, 20 µs | 0.96 ± 0.08 | 1.59 ± 0.11 (1.66×) | 27.9 ± 1.8 (29×) | 171 ± 8 |
+| W1s peripheral alone, 20 µs | 1.20 ± 0.16 | 2.48 ± 0.32 (2.06×) | 25.5 ± 1.9 (21×) | 110 ± 7 |
+| W1b nRF52840 + STM32H753 hub, 20 µs | 0.154 ± 0.002 | 0.158 ± 0.003 (1.03×) | 0.348 ± 0.013 (**2.27×**) | 0.357 ± 0.004 |
+| W2 MPU, Zephyr-style | 1.50 ± 0.02 | 1.67 ± 0.01 (1.11×) | 4.03 ± 0.06 (2.70×) | 4.03 ± 0.09 |
+| W2 MPU, FreeRTOS-MPU-style | 1.56 ± 0.03 | 1.73 ± 0.01 (1.11×) | 4.57 ± 0.06 (2.93×) | 4.52 ± 0.05 |
+| W4 nRF52840 Zephyr shell (3 s) | 2.37 ± 0.21 | 5.25 ± 1.75 (2.2×) | 18.4 ± 2.0 (7.8×) | 36.7 ± 0.9 (15.5×) |
+| W4 Zedboard Linux (3 s) | 0.410 ± 0.005 | 0.371 ± 0.021; repeated with n=8: 0.400 ± 0.007 → 0.412 ± 0.009 (noise) | 0.490 ± 0.012 (1.19×) | 0.494 ± 0.016 |
+| W4 HiFive Unleashed Linux (3 s) | 0.252 ± 0.010 | 0.262 ± 0.008 | 0.255 ± 0.007 | 0.262 ± 0.006 |
+
+Earlier v1.17.0 numbers on H2 are in the log (they used the short warm-up).
+
+### x86-64
+
+Not measured: no x86-64 host was available.
+
+## Tried and rejected
+
+| Experiment | Result | Why rejected |
+|---|---|---|
+| Inline TCG fast path for `helper_prepare_block_for_execution` (tlib branch `perf/inline-block-header`) | W3 PMU off 1.86 ± 0.02 vs 2.30 ± 0.10 with the helper (−19 %); W2 gain reduced from +11–16 % to +1–3 % | ~20 extra TCG ops per block cost more host code than one helper call |
+| `MonitorCondition` no-waiter fast path alone | 2.92 ± 0.07 vs 2.95 ± 0.17 (1.17.0, short warm-up) | within noise alone; kept as part of the series, which is measurable as a whole |
+| `DOTNET_TieredPGO=0` | −7 % at steady state (7.86 ± 0.08 vs 8.44 ± 0.06), +59 % in the first seconds | only helps short runs; default is best for long runs |
+| `DOTNET_TieredCompilation=0` | −15 % at steady state (7.21 ± 0.01), +67 % in the first seconds | same |
+| `DOTNET_ReadyToRun=0` | −1 % at steady state, +71 % in the first seconds | no steady-state gain |
+| Server GC, 64 MB gen-0 budget | +3 % / +4 %, sd 3–4 % | within noise |
+| Host pinning in the VM (`taskset`) | 1 vCPU 1.74 ± 0.11, 2 vCPUs 1.49 ± 0.20, 4 vCPUs 2.72 ± 0.44 | changes the cost model, does not help |
+| Zephyr `userspace`/`mem_protect` ztests as W2 | done in < 0.25 s virtual | too short to measure; kept as correctness tests |
+| Cortex-A53 Linux boot as PMU workload | PMU helper absent from the profile | tlib has PMU counting for 32-bit ARM only |
+
+## Open hot spots and ideas (not done)
+
+- **tlib imports go through three delegate invocations and a marshalling stub** (`NativeBinder`: wrapper →
+  `Delegate.CreateDelegate` over the marshalled delegate's `Invoke` → IL stub, which also saves `errno`). ~8–10 %
+  of the inline critical path for W1a (`SinglecastDelegateInvokeStub`, `StubHelpers::SetLastError`,
+  `JIT_InitPInvokeFrame`). The wrappers are already emitted IL; emitting an unmanaged `calli` there would remove
+  two delegate hops and the stub. Estimated +4 % on sync-bound workloads; touches every CPU on every host OS.
+- **`TlibGetExecutedInstructions` is a second P/Invoke after every `TlibExecute`** (~5 % of the inline path).
+- **Locks on the inline path**: ~27 % of the master thread, spread over ~20 call sites at 1–3 % each
+  (`TimeHandle` latch/grant/report/wait, `ReportTimeProgress`, `SynchronizeVirtualTime`, clock source,
+  `SealableValue`). A combined grant + wait for inline sinks would remove several, at the cost of a second code path
+  through the handle protocol.
+- **`helper_prepare_block_for_execution`**: 9–12 % of the CPU thread for branchy code (every executed block, every
+  architecture). A QEMU-style single decrementing budget (one load, subtract, branch) would be cheaper than the
+  helper, but changes tlib's instruction counting throughout.
+- **Cortex-A Linux boot**: bound by translation (`tcg_gen_code`, `temp_save`, `tcg_optimize` ~10 %) and page-table
+  walks (`get_phys_addr_v8`, `ldq_phys` ~6 %); not addressed.
+- **Bus accesses, what is left after topic 7** (profile of W1b on H2): the register framework itself
+  (`PeripheralRegister.ReadInner`/`WriteInner` 14 % self: three loops over all fields with a virtual call per field
+  and callback; aggregating the read masks per register would shorten one of them), locks on the way
+  (`ContextKeyDictionary` lookups under a lock, the peripheral's lock; on Linux arm64 every `Monitor` enter/exit
+  and every thread-static access costs a `_dl_tlsdesc_dynamic` call, 8 % in total), the reverse P/Invoke
+  transition, and `helper_mark_tbs_as_dirty` (3.6 %), which is still called for every slow-path store.
+- **The never-true guard in `helper_mark_tbs_as_dirty`** (see proposal 6): with `||` the function would return at
+  once for nearly all slow-path stores, but stop marking blocks on pages without a matching code TLB entry.
+- **Stepping several CPUs with serial execution** is racy on pristine `master` (see log, day 2 00:30).
 
 ## Serial execution on the time source thread
 
@@ -151,3 +381,157 @@ Times are local (CET).
   allowed then, so cached entries stay valid). W2 cumulative: mode 0 **+15.6 %** (2.52 ± 0.03 vs 2.18 ± 0.08),
   mode 1 **+17.2 %** (2.74 ± 0.03 vs 2.34 ± 0.03); bit-identical (UART, RAM hash, instruction count, 3 s).
   `tests/unit-tests/mpu.robot` + `tests/platforms/ARMv8M.robot`: 9/9 OK.
+- **21:20** W3: the public Cortex-A53 Linux boot (`w3_cortex_a53_linux.resc`) reaches `buildroot login:` before 2 s
+  virtual (6.4 s wall on H1). Profile (H2): code translation (~10 %: `tcg_gen_code`, `temp_save`, `tcg_optimize`) and
+  page-table walks (~6 %: `get_phys_addr_v8`, `ldq_phys`); `helper_prepare_block_for_execution` 0.7 %, the PMU helper
+  absent. tlib implements PMU counting only for 32-bit ARM (`arch/arm`); the AArch64 core has none. So the reported
+  profile (PMU 13 %) must come from a 32-bit Cortex-A/R. Wrote a public synthetic W3 instead (Cortex-A9 bare-metal,
+  branchy code, PMU off / counters on / counters + overflow interrupts). It reproduces the pattern on the CPU thread:
+  `prepare_block_for_execution` 9–12 %, PMU helper 6 % (modes 0/1) and 10.8 % (mode 2).
+- **21:30** Found that the PMU helper is called in mode 0 although the guest never enables the PMU: the block header
+  loads 32 bits from the `bool counters_enabled`, which includes the following `uint16_t counters_number` (non-zero
+  on every core with PMU counters). Fix (`perf/arm-pmu-block-header`): byte load, skip the call also without overflow
+  interrupts (the helper returns at once then), and no float conversion / divisions in the helper in the common case.
+  Mode 0 +17.6 % (2.23 ± 0.11 vs 1.90 ± 0.17), mode 1 +14.6 %, mode 2 +6.6 % (n=6, 0.5 s warm-up). Bit-identical;
+  `arm-performance-monitoring-unit.robot` 17/17 OK.
+- **21:45** Tried: generating the common case of `helper_prepare_block_for_execution` inline in TCG (setcond chain,
+  one branch to the helper). **Rejected:** 15–20 % slower on W3 (mode 0 1.86 ± 0.02 vs 2.30 ± 0.10) and it cancels most
+  of the W2 gain; ~20 extra TCG ops per block cost more host code than the one helper call. Kept on branch
+  `perf/inline-block-header` for reference.
+- **22:00** Two more small C# commits (`TryPulse*` validate the gate only in debug builds — the parked CPU thread
+  counts as a waiter in inline mode; `AdvanceImmediately` checked before `ElapsedVirtualHostTimeDifference`).
+  Within noise individually (inline W1a 4.20 ± 0.27 vs 3.99 ± 0.18). Lock costs on the inline path are spread over
+  ~20 call sites at 1–3 % each; no single target left.
+- **22:10** **Measurement method problem found.** Capacity of each consecutive 2 s virtual segment of W1a from reset:
+  base 1.47 2.05 2.27 3.73 3.74 …, inline 2.14 3.41 3.39 3.17 5.41 8.14 8.19 … — steady state is reached only after
+  6–10 s virtual; before, JIT tiering (tier-0, instrumented, OSR code) dominates. All W1 numbers before this point
+  (0.5 s warm-up) under-report the steady state for every build. Runtime knobs on W1a inline (n=4):
+  | | 0.5 s warm-up | 20 s warm-up |
+  |---|---|---|
+  | default | 4.28 ± 0.39 | **8.44 ± 0.06** |
+  | `DOTNET_TieredPGO=0` | 6.79 ± 0.25 | 7.86 ± 0.08 (−7 %) |
+  | `DOTNET_TieredCompilation=0` | 7.15 ± 0.05 | 7.21 ± 0.01 (−15 %) |
+  | `DOTNET_ReadyToRun=0` | 7.33 ± 0.29 | 8.35 ± 0.02 (−1 %) |
+  Defaults are best for long runs; disabling tiered PGO/compilation only helps the first seconds (short CI tests).
+  Same effect in thread mode (n=4, 0.5 s warm-up: default 3.22, TieredPGO=0 4.18, TieredCompilation=0 4.26,
+  ReadyToRun=0 4.24). Server GC and a 64 MB gen-0 budget: within noise. Decision: suite warm-up 12 s virtual for W1,
+  6 s for W2/W3 (CPU-bound); boot-type workloads (W3 Linux, W4) are measured from reset on purpose.
+- **22:40** Steady-state suite on H1, see "Results". W1a 20 µs: **2.17×** with inline execution.
+- **23:00** W3 Linux boot and W4 (from reset, n=4): Cortex-A53 Linux boot 1.00× (translation-bound), HiFive Unleashed
+  +2 % (noise), nRF52840 shell +32 %, Zedboard Linux +7 % (within noise). Bit-identical for Zedboard (11 KB console),
+  HiFive Unleashed (10 KB) and nRF52840 shell, with and without inline execution (serial, fixed seed). Parallel
+  execution of the 4-core A53 is not reproducible run to run even for v1.17.0; with serial execution base and new
+  are bit-identical (all 4 instruction counts).
+- **23:15** Rebase onto upstream `master` (renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
+  - Upstream changed the same code: `InnerExecute` restructured (still a `PhaseExecutor` + lambdas per round),
+    `LatchAllAndCollectGarbage` now uses a `Nodes()` iterator (allocates per round again), `UpdateHandle` already has
+    the single readiness check (my commit dropped), `MonitorCondition` waiters block via `Monitor.Wait` after a short
+    spin (hand-offs become kernel wake-ups more often), PRIVDEFENA handling moved into tlib (`c1_sys`; the
+    "no flush on disable" reasoning still holds: with the MPU disabled every access is RWX).
+  - Topic branches re-applied (not mechanically rebased) and pushed: infrastructure
+    `topic/time-sync-round-overhead` (9 commits), `topic/serial-execution-on-time-source-thread` (6 commits incl.
+    tests); tlib `topic/arm-mpu-tlb-flush` (2), `topic/arm-pmu-block-header` (2).
+  - `master` requires .NET 10 (`net10.0`, `Renode.slnx`); installed SDK 10.0.404. (The installer overwrote the signed
+    `dotnet` host in place; macOS then killed it on launch until the file was replaced by a copy.)
+  - UnitTests.csproj on `master` + all topics: 625 passed, 6 skipped, 0 failed (incl. 4 new inline tests).
+- **Day 2, 00:30** Robot validation on `master` with the execution mode *forced on by default* (test builds only:
+  `ExecuteInSerial = true`, and for the new code also `ExecuteSinksOnTimeSourceThread = true`, set in the
+  `MasterTimeSource` constructor), all 109 suites of `tests/unit-tests` with test cases plus NRF52840,
+  STM32F4_Discovery, Zedboard, ARMv8M, ARMv8M-TrustZone, ARMv8A-Linux, ARMv8R, ARMv8R-PMSA (`-j 6`):
+  - pristine `master`, serial forced: 1123 OK, 3 failed (`NRF52840 … Shell On UARTE`, `Zedboard … Vmnet Helper`
+    (needs a host helper), `riscv-amocas` — the latter **hangs**, 1900 s until killed).
+  - all topics, serial + inline forced (without `riscv-amocas`): 1121 OK; of 1125 tests in both runs, two differ:
+    `hst-delayed-cpu-registration` and one `armv8-load-store-exclusive` test hung. Both single-step two CPUs of one
+    machine. Investigated: `hst-delayed-cpu-registration` **also hangs on pristine `master` with serial execution
+    forced, in 13 of 15 standalone runs** (the pass in the big run was the lucky case); the
+    `armv8-load-store-exclusive` test passes 3/3 standalone on both builds. Conclusion: stepping several CPUs under
+    forced serial execution is racy upstream; not caused by these changes. (Forcing serial execution onto tests
+    written for the default mode is a stress method, not a supported configuration.)
+  - Lesson for the bisection: a first bisection over the commits gave inconsistent results (commit 1 hangs,
+    commits 1–2 pass, commits 1–5 hang) until repeated runs showed the race.
+- **01:00** Mistake found by building the branches separately: `topic/serial-execution-on-time-source-thread` did not
+  compile on its own (it uses `MonitorCondition.HasWaiters` from the sync-round topic); only the merge had been
+  built. The topics are now **stacked** (sync-round → inline → idle quantum) and the proposal says so.
+- **01:10** Inline execution now also applies to a time source with a single sink in parallel execution (one
+  machine with one CPU: serial ≡ parallel).
+- **01:30** New opt-in feature, **idle quantum** (`emulation SetGlobalIdleQuantum "<seconds>"`, needs inline
+  execution): W1a executes guest instructions for < 3 % of the virtual time (13 M instructions in 5 s on a 100 MIPS
+  core), so most 20 µs rounds are empty for every machine but cost as much as busy ones. At a sync point, when
+  every sink is idle (new `tlib_is_idle` export = `cpu_exec` would return WFI at once; nothing queued for the CPU)
+  and no clock-source limit of any machine or delayed action is due for K quanta, K quanta are granted at once
+  (≤ `IdleQuantum`). The CPU loop already skips WFI time up to the nearest clock limit, and
+  `BaseClockSource.Advance` is lazy below the limit (one advance of K·Q ≡ K advances of Q), so the results are the
+  same; the quantum containing the wake-up is granted as usual. Guards: no idle interval while `SyncHook` /
+  `SinksReportedHook` have subscribers (event player, access profiler, pending reset/pause), while a
+  'set and revert after' command for externals is queued, with a profiler attached, in debug mode or with
+  `neverWaitForInterrupt`. First check: W1a 5 s with `IdleQuantum` 1 ms is **bit-identical** to pristine `master`.
+- **02:30** Measured everything on `master` (H1), see "Results". Finding on the method: with the idle quantum the
+  first suite gave 14.9–33.1 for the BLE pair (sd 37 %). Cause: fast configurations pass the 12 s *virtual* warm-up
+  in about a second of wall time, i.e. before .NET's tiered JIT has settled. The suite now also requires ≥ 8 s of
+  *wall* warm-up (`--min-warmup-wall`); the same configuration then gives 50.7 ± 0.9.
+- **03:00** Idle quantum, determinism against pristine `master` (fixed seed; UART, executed instructions and PC per
+  CPU, SHA-256 of RAM): 14 configurations bit-identical with inline execution + `IdleQuantum` 1 ms; 60 s of the BLE
+  pair and 60 s of the nRF52840 shell with 10 ms as well. UnitTests: 635, all pass (a flaw in one of my new tests —
+  the longest interval was measured before the event provider was registered — fixed first).
+- **03:30** Stepping suites (50 Robot suites that single-step or use GDB; 656 tests), run twice per build with the
+  modes forced on as before: pristine `master` (serial forced) 27 and 32 failures; all topics (serial + inline
+  forced) 1 and 10 failures, none of them failing only with the changes. One inline round did not exit within
+  600 s although every test had finished (not reproduced, **unexplained**).
+- **04:00** Per-commit build check on `master`: each of the 21 infrastructure commits (9 + 7 + 5, stacked) builds on
+  its own. Pushed: infrastructure `topic/serial-execution-on-time-source-thread` (restacked), `topic/idle-quantum`;
+  tlib `topic/is-idle-export`.
+- **04:30** Linux arm64 VM (H2) on `master`, see "Results": BLE pair 0.29 → 13.7 (inline) → 57.7 (idle 1 ms).
+  The unchanged code is 3× slower in the VM than on macOS (thread wake-ups), the inline numbers are higher than on
+  macOS.
+- **05:00** Robot test for both options (`tests/unit-tests/time-source-thread-execution.robot`, renode branch
+  `topic/time-source-thread-tests`): BLE pair connects and delivers notifications with inline execution and with the
+  idle quantum; executed instructions and PCs after 3 s equal those of execution on CPU threads; single machine in
+  parallel execution. 4/4 pass.
+  **Finding while writing it — W1a at 20 µs is not a live BLE link.** The peripheral never reports `Connected` at a
+  20 µs quantum, on pristine `master` too, serial or parallel (the central does; then nothing more happens: no
+  notifications). At 10 µs — the quantum of the upstream demo script, whose comment says the BLE stack requires
+  it — both connect and notifications flow (5 in 6 s); at 100 µs the peripheral connects, disconnects and connects again, without notifications.
+  So the 20 µs numbers describe a pair that scans/advertises with one side believing it is connected. They are
+  still valid as measurements of what was asked (same guest-visible behaviour before and after), but the
+  representative BLE number is the one at 10 µs, added as suite `w1-live`.
+- **05:40** `w1-live` on H1 (n=6): 0.466 ± 0.003 (`master`) → 0.484 ± 0.001 (all topics, 1.04×) → 4.91 ± 0.04
+  (inline, 10.5×) → 43.9 ± 0.9 (idle 1 ms, 94×) → 49.6 ± 0.6 (idle 10 ms). Determinism at 10 µs over 20 s (UART,
+  instructions, PC, RAM hash; fixed seed): inline, idle 1 ms and idle 10 ms all identical to pristine `master`.
+- **06:00** H2: the Zedboard "all topics" value of the VM suite (0.371 vs 0.410, −10 %) did not reproduce: n=8
+  gives 0.400 ± 0.007 vs 0.412 ± 0.009. VM noise.
+- **06:10** Profile of W1b (hub, inline, H2): the STM32H753 polls a UART, so the profile is the bus-access path.
+  `cpu_get_phys_page_debug` **14.3 % self**, `_dl_tlsdesc_dynamic` 10.9 % (.NET thread statics on Linux arm64:
+  `ThreadLocal` of the bus context and of the pause guard, locks), `libcoreclr` 10.7 % (reverse P/Invoke),
+  guest code 8.3 %, `PeripheralRegister.ReadInner` 6.8 %, `SystemBus.ReadDoubleWord` 4.5 %.
+- **06:20** Cause of the first one: every slow-path store ends in `helper_mark_tbs_as_dirty` (tlib), which translates
+  the written address again with `cpu_get_phys_page_debug` whenever the code TLB has no entry for it — always for
+  peripherals. The guard meant to prevent that (`pc < tb->pc && pc >= tb->pc + tb->size`) cannot be true since a
+  2023 change (36175b36). Fix (topic 6): take the physical page from the write TLB entry the store has just used
+  (same derivation as `get_page_addr_code`), translate only if there is none. I did **not** change the guard to
+  `||`: that would stop marking blocks on pages without a matching code TLB entry (one-shot pages), a behaviour
+  change that is upstream's call; it is described in the proposal.
+  Check with a temporary build computing both values per call: 165 M calls over hub, W2 (both), Zedboard, HiFive,
+  A53 — 0 mismatches, 0.2 M TLB misses (after MPU register writes; old path taken). Zedboard Linux makes 109 M of
+  these translations in its first 4 virtual seconds.
+- **06:50** Topic 6 measured (H1, n=6): see "Results". First change that speeds up the Linux boots.
+  Determinism: all 14 configurations identical to pristine `master` (full stack + inline + idle 1 ms).
+  (Slip while preparing the commit: a `git checkout` + `git stash drop` discarded the patch; re-applied from the
+  script and re-verified by the build and the measurements above.)
+- **07:30** Topic 7, cheaper peripheral accesses (infrastructure `topic/bus-access-allocations`). Found with
+  `--runtime-stats` on W1b: **1.70 GB allocated per virtual second**. Per CPU bus access on `master`: a closure and
+  delegate for the tag search, closures + delegates + boxed enumerators for the two locked-range searches, a marker
+  object for the pause guard, a list + `Distinct` iterator (+ `Where` iterator on writes) in the register. Five small
+  commits; hub (inline) 0.437 → 0.572 (+30 %), allocations → 122 MB per virtual second. The largest single step
+  was not an allocation: skipping the locked-range lookup (lock + dictionary lookup by object + two searches) when
+  no range was ever locked, +13 %. Locked ranges still work after `Save`/`Load` (checked by hand: the flag is
+  serialized with the bus).
+- **08:10** Final three-way run (pristine `master` / topics 1–6 / topics 1–7), see "Results". W1b reaches 2.17×
+  with inline execution and 1.34× with no option. Correctness of the build with topics 6 and 7 (before the last
+  commit of 7): determinism 14/14 identical to pristine `master`; NUnit 629 passed, 6 skipped; Robot 1181 of 1182
+  (default execution mode; the failing one, `Zedboard.Should Ping Over Vmnet Helper`, needs a host helper and fails
+  on pristine `master` too). `topic/bus-access-allocations` builds on its own on `master`.
+- **08:50** Final build (topics 1–7): determinism 14/14 identical to pristine `master` (inline + idle 1 ms);
+  NUnit 635: 629 passed, 6 skipped; Robot 1182 tests in the default execution mode: 1177 passed in the first run,
+  4 failed with `[Errno 49] Can't assign requested address` (the host ran out of local ports: I had the
+  determinism checks running at the same time — my mistake, not the code); the two affected suites pass alone
+  (35/35). Remaining failure: `Zedboard.Should Ping Over Vmnet Helper` (needs a host helper; fails on pristine too).

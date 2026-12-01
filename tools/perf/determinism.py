@@ -63,7 +63,7 @@ def main():
                     capture.append(f'sysbus.{u} CreateFileBackend @{outdir}/{tag}-m{i}-{u}.txt true')
             bench_args = argparse.Namespace(
                 pre=[], post=args.post, after=[STATE.format(addr=addr, size=size)], around=[], mode="runfor",
-                warmup=0, measure=args.time, window=0, workload=args.workload, wrap="", profile_cmd=None,
+                warmup=0, min_warmup_wall=0, measure=args.time, window=0, workload=args.workload, wrap="", profile_cmd=None,
                 profile_out="", profile_delay=0, keep_logs=False)
             posts = [c.split(":", 1)[1] for c in args.post_build if c.split(":", 1)[0] == name]
             r = run(os.path.abspath(path), bench_args, posts, capture)

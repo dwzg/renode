@@ -166,8 +166,16 @@ def run_once(build, args, env_extra, post_extra=()):
         for c in list(args.post) + list(post_extra):
             mon.cmd(c)
         mon.cmd("emulation SetAdvanceImmediately true")
+        warmup_start = time.perf_counter()
+        warmed_up = 0.0
         if args.warmup > 0:
             mon.cmd(f'emulation RunFor "{args.warmup}"', timeout=3600)
+            warmed_up = args.warmup
+        # Fast configurations finish the virtual warm-up before the JIT has settled (tiered compilation needs
+        # wall time), so optionally keep warming up, in steps of the warm-up interval, for a minimum wall time.
+        while args.warmup > 0 and time.perf_counter() - warmup_start < args.min_warmup_wall:
+            mon.cmd(f'emulation RunFor "{args.warmup}"', timeout=3600)
+            warmed_up += args.warmup
         result = {}
         profiler = None
         if args.profile_cmd:
@@ -187,7 +195,7 @@ def run_once(build, args, env_extra, post_extra=()):
                 except (ProcessLookupError, PermissionError):
                     pass  # the profiler has already exited
                 profiler.wait()
-            result.update(virtual=args.measure, wall=wall, capacity=args.measure / wall)
+            result.update(virtual=args.measure, wall=wall, capacity=args.measure / wall, warmed_up=warmed_up)
         else:
             mon.cmd("start")
             time.sleep(1.0)
@@ -224,6 +232,8 @@ def main():
     p.add_argument("--reps", type=int, default=3)
     p.add_argument("--mode", choices=["runfor", "sample"], default="runfor")
     p.add_argument("--warmup", type=float, default=0.5, help="virtual seconds before measuring")
+    p.add_argument("--min-warmup-wall", type=float, default=0.0,
+                   help="keep warming up (in steps of --warmup) until this many wall seconds have passed")
     p.add_argument("--measure", type=float, default=2.0, help="virtual seconds measured (runfor)")
     p.add_argument("--window", type=float, default=20.0, help="wall seconds sampled (sample)")
     p.add_argument("--pre", action="append", default=[], help="monitor command before the workload")
