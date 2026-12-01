@@ -63,6 +63,20 @@ mean ± sd):
 In an arm64 Linux VM on the same machine (n=6): Zedboard Linux and HiFive Unleashed Linux +15–17 % together with
 proposal 7, which contributes little to them on macOS.
 
+**These numbers are from an arm64 host, where they overstate what to expect elsewhere.** The aarch64 TCG backend
+has no inline TLB lookup, so there *every* guest store calls the store helper and reaches
+`helper_mark_tbs_as_dirty`; with the i386 backend only the slow-path stores do (peripherals, pages with translated
+code, TLB misses). With proposal 8 applied (inline lookup for aarch64) the same build measures (n=6):
+
+| Workload | proposals 1–5, 7–10 | + this PR | |
+|---|---|---|---|
+| nRF52840 + STM32H753 polling a UART, serial, 20 µs | 0.675 ± 0.018 | 0.704 ± 0.006 | 1.04× |
+| Zedboard Linux, first 3 s | 0.839 ± 0.028 | 0.847 ± 0.005 | within noise |
+| HiFive Unleashed Linux, first 3 s | 0.686 ± 0.062 | 0.698 ± 0.054 | within noise |
+
+I expect an x86-64 host to look like this second table (not measured, I have none): a gain for guests that write
+to peripherals a lot, little for the rest.
+
 **Testing:** guest-visible results bit-identical to pristine `master` (UART output, executed instructions and PC
 of every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for 14 configurations: BLE pair at 20 µs and
 100 µs, single nRF52840s, nRF52840 + STM32H753, Cortex-M MPU and Cortex-A9 PMU workloads, Cortex-A53 SMP Linux
