@@ -460,7 +460,7 @@ option unless "inline"; raw data `perf-results/h2-master-final4.jsonl`):
 | W3 Cortex-A9, PMU off, one machine, inline | 1.234 ± 0.023 (no option) | 3.711 ± 0.035 (3.01×) | 5.191 ± 0.124 (**4.21×**) |
 | W4 nRF52840 Zephyr shell (3 s) | 2.37 ± 0.17 | 3.41 ± 0.36 | 3.42 ± 0.27 (noise between the last two) |
 
-¹ One of six runs gave 3.37, the others 5.96 ± 0.05.
+¹ One of six runs gave 3.37, the others 5.97 ± 0.05.
 
 In the VM the hand-offs between threads cost more than natively, so the code-generation topics gain less without
 an option (W2 +11 % for topics 11–13 instead of +25 %) **and topic 2 gains much more: with it a single Cortex-M
