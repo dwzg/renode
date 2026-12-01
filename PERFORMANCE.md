@@ -44,8 +44,8 @@ Where things are (all based on upstream `master`: renode 71b928b3, infrastructur
 Targets:
 
 - **Multi-machine, serial, 20 µs: ≥ 2× — reached** for both W1 workloads, with the opt-in of topic 2: BLE pair
-  10× on `master` (2.2× on 1.17.0) and far more with topic 5; nRF52840 + STM32H753 UART hub **2.17×** (topics 2, 6
-  and 7 together). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.34× — not reached.
+  10× on `master` (2.2× on 1.17.0) and far more with topic 5; nRF52840 + STM32H753 UART hub **2.70×** (2.17×
+  before topic 8). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.48× — not reached.
 - **MPU-heavy Cortex-M: done** (no flush on region-number writes or unchanged values; only affected pages flushed).
 - **Cortex-A boot: 1.73× (Cortex-A53 SMP) and 1.92× (Zedboard) on arm64 hosts**, from topics 6, 8 and 10. PMU
   counting is cheaper and no longer runs when the PMU is off. Cheaper block preparation was tried and **rejected**
