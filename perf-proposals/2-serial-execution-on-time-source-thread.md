@@ -95,3 +95,30 @@ shared with proposal 5): the BLE pair connects and exchanges notifications with 
 instructions and PCs after 3 s equal those of execution on CPU threads, and a single machine runs on the time source
 thread in parallel execution. (At 20 µs the peripheral of this demo never connects, with or without the changes; the
 20 µs rows measure a scanning/advertising pair.)
+
+## Addendum (2026-12-01): as the default
+
+Branch: `dwzg/renode-infrastructure` `topic/time-source-thread-default`, one commit on top of this proposal
+("Time: Execute CPUs on the time source thread by default"). It only changes the initial value of
+`ExecuteSinksOnTimeSourceThread` to true; `emulation SetGlobalSerialExecutionOnTimeSourceThread false` restores
+the previous behaviour. Offer it as a second PR after this one, or leave it out: the proposal works without it.
+
+Why it is reasonable as a default: the option only acts where a single CPU executes at a time anyway (serial
+execution, or a time source with one CPU), the results are bit-identical, and every case in which the CPU cannot
+be executed inline falls back to its own thread.
+
+Measured on `master` with proposals 1–14 applied, no option set in either column (Apple M1, n=6):
+
+| Workload | default off | default on | |
+|---|---|---|---|
+| Cortex-M4 MPU workload (one CPU) | 3.777 ± 0.015 | 6.206 ± 0.033 | 1.64× |
+| Cortex-A9 compute loop (one CPU; medians) | 3.388 | 5.400 | 1.59× |
+| Zedboard Linux, first 3 s / seconds 4 to 8 | 1.071 ± 0.011 / 3.598 ± 0.056 | 1.244 ± 0.043 / 4.563 ± 0.138 | 1.16× / 1.27× |
+| nRF52840 Zephyr shell | 13.0 ± 3.0 | 20.98 ± 0.08 | 1.6× |
+| nRF52840 + STM32H753 hub, serial, 20 µs | 0.392 ± 0.004 | 0.729 ± 0.008 | 1.86× |
+| 2 × nRF52840 BLE, serial, 20 µs | 0.951 ± 0.001 | 9.360 ± 0.062 | 9.8× |
+| HiFive Unleashed Linux (5 harts, parallel) | 0.712 ± 0.031 | 0.713 ± 0.049 | not affected |
+
+Tested with the default on: 14 configurations bit-identical to the default off; NUnit 629 of 635 pass (6 skipped);
+Robot 1196 tests, 1194 pass, 1 skipped, 1 failed (`Zedboard.Should Ping Over Vmnet Helper`, needs a host helper);
+RISC-V and multi-core suites as flaky under host load as without it (see `PERFORMANCE.md`, log of 2026-12-01).

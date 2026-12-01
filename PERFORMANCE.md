@@ -9,22 +9,20 @@ Fourteen topics, each a branch on upstream `master` in the `dwzg` forks, each wi
 [`perf-proposals/`](perf-proposals). Nothing was opened upstream. Numbers: upstream `master`, Apple M1, native macOS,
 steady state, mean ± sd, n=6 (full tables in "Results").
 
-**All fourteen together, no option enabled, against pristine `master` (H1, n=6):** HiFive Unleashed Linux
-0.291 → 0.728 (**2.51×**), Zedboard Linux 0.445 → 1.074 (**2.42×**), Cortex-A53 SMP Linux boot 0.309 → 0.553
-(**1.79×**), MPU-heavy Cortex-M 2.08 → 3.80 (**1.83×**), Cortex-A9 compute 1.97 → 3.41 (**1.73×**), nRF52840 +
-STM32H753 hub 0.263 → 0.407 (1.55×; **2.70×** with the opt-in of topic 2). A good part of this comes from topics 8
-and 12 and **applies to arm64 hosts only** (Apple Silicon, arm64 Linux); see the notes on x86-64 below.
-
-**One machine with one CPU:** with the opt-in of topic 2 alone (`emulation
-SetGlobalSerialExecutionOnTimeSourceThread true`) the same workloads reach **3.02×** (Cortex-M, 2.08 → 6.27),
-**2.76×** (Cortex-A9, 1.96 → 5.41) and **2.64×** (Zedboard Linux, 0.445 → 1.175, before topic 14) of pristine
-`master`: in the default
-mode the hand-off between the CPU thread and the time source costs such a machine about 40 % of its capacity.
+**All fourteen together, with topic 2 as the default (your decision of 2026-12-01) and no option set, against
+pristine `master` (H1, n=6):** MPU-heavy Cortex-M 2.06 → 6.21 (**3.01×**), Zedboard Linux 0.437 → 1.244 (**2.84×**;
+seconds 4–8: 1.72 → 4.56, 2.65×), Cortex-A9 compute 1.94 → 5.40 (**2.78×**), nRF52840 + STM32H753 hub, serial,
+20 µs 0.262 → 0.729 (**2.79×**), BLE pair, serial, 20 µs 0.903 → 9.36 (**10.4×**), HiFive Unleashed Linux
+0.293 → 0.713 (**2.43×**), Cortex-A53 SMP Linux boot 0.304 → 0.580 (**1.91×**). The topic branches themselves keep
+topic 2 opt-in; the default is one more commit on a branch of its own (`topic/time-source-thread-default`).
+Without that commit: Cortex-M 1.83×, Zedboard 2.45×, Cortex-A9 1.74×, hub 1.50×, BLE pair 1.05×. A good part of
+the gain of the Linux boots comes from topics 8 and 12 and **applies to arm64 hosts only**; see the notes on x86-64
+below.
 
 | # | Topic (repo, branch) | Default behaviour | Effect |
 |---|---|---|---|
 | 1 | Sync-round overhead (infrastructure `topic/time-sync-round-overhead`, 9 commits) | unchanged, no option | single nRF52840 at 20 µs 4.8 → 7.9 (1.6×); allocations −81 % (72.5 → 13.7 MB per virtual second on 1.17.0) |
-| 2 | Execute CPUs on the time source thread (infrastructure `topic/serial-execution-on-time-source-thread`, stacked on 1, 7 commits) | **opt-in** `emulation SetGlobalSerialExecutionOnTimeSourceThread true` | BLE pair, serial, 20 µs: 0.92 → 9.1 (**10×**; 2.2× on 1.17.0); 10 µs (live link): 0.47 → 4.9 (10.5×); single machines 3.3–5.5× |
+| 2 | Execute CPUs on the time source thread (infrastructure `topic/serial-execution-on-time-source-thread`, stacked on 1, 7 commits; **as the default:** one more commit, `topic/time-source-thread-default`) | **opt-in** `emulation SetGlobalSerialExecutionOnTimeSourceThread true`; default with the extra commit | BLE pair, serial, 20 µs: 0.92 → 9.1 (**10×**; 2.2× on 1.17.0); 10 µs (live link): 0.47 → 4.9 (10.5×); single machines 3.3–5.5× |
 | 5 | Idle quantum (infrastructure `topic/idle-quantum`, stacked on 2, 5 commits; tlib `topic/is-idle-export`) | **opt-in** `emulation SetGlobalIdleQuantum "0.001"` | BLE pair 20 µs 0.92 → 50.7 (**55×**), 10 µs (live link) 0.47 → 43.9 (94×); nRF52840 shell demo 6.6 → 42.8 |
 | 3 | MPU writes without needless TLB flushes (tlib `topic/arm-mpu-tlb-flush`, 2 commits) | unchanged, no option | MPU-heavy Cortex-M +16–17 % |
 | 4 | PMU block-header fix (tlib `topic/arm-pmu-block-header`, 2 commits) | unchanged, no option | 32-bit Cortex-A/R: +14 % with the PMU **off** (the helper was called for every block by mistake), +4–10 % with it on |
@@ -56,7 +54,8 @@ Where things are (all based on upstream `master`: renode 71b928b3, infrastructur
 
 Targets:
 
-- **Multi-machine, serial, 20 µs: ≥ 2× — reached** for both W1 workloads, with the opt-in of topic 2: BLE pair
+- **Multi-machine, serial, 20 µs: ≥ 2× — reached without any option** now that topic 2 is the default (BLE pair
+  10.4×, hub 2.79×). As measured before with the opt-in: BLE pair
   10× on `master` (2.2× on 1.17.0) and far more with topic 5; nRF52840 + STM32H753 UART hub **2.70×** (2.17×
   before topic 8). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.48× — not reached.
 - **MPU-heavy Cortex-M: done** (no flush on region-number writes or unchanged values; only affected pages flushed);
@@ -101,7 +100,8 @@ Not reached / not measured:
 
 Needs your decision:
 
-1. **Whether to propose the opt-ins as defaults.** Topic 2 is safe by construction (it falls back to the CPU thread
+1. **Whether to propose the opt-ins as defaults.** *Topic 2: decided on 2026-12-01, it is the default on
+   `topic/integration` (commit on `topic/time-source-thread-default`); topic 5 stays opt-in.* Topic 2 is safe by construction (it falls back to the CPU thread
    whenever it cannot prove the thread is parked) but changes which thread runs CPU code; I kept it opt-in.
    Topic 5 changes how fast host input is seen (≤ `IdleQuantum`) and the number of sync points.
 2. **Order of the PRs.** 1 → 2 → 5 are stacked (2 uses `MonitorCondition.HasWaiters` from 1); 3, 4, 6, 7 and the
@@ -145,10 +145,9 @@ Needs your decision:
     there (timings under Rosetta would only be indicative), but it needs Rosetta, which is not installed on this
     Mac (`softwareupdate --install-rosetta`, a system change with a licence prompt). Install it, or point me at a
     real x86-64 host, and I will fill that column.
-13. **One CPU: make topic 2 the default?** This round made the question sharper (decision 1): a single-CPU machine
-    in the default mode loses about 40 % to thread hand-offs, and topic 2 gets it back without any change in
-    behaviour that I could find (bit-identical results; it falls back to the CPU thread whenever it cannot prove
-    the thread is parked). I kept it opt-in because the maintainers should make that call.
+13. **Topic 2 as the default: done** (you asked for it on 2026-12-01). It is a separate commit, so upstream can
+    take topic 2 with or without it. With it nothing changed in the results: all 14 configurations bit-identical,
+    unit tests and Robot suites as before (see the log). What to tell upstream is in proposal 2.
 14. **One thing for upstream that is not a performance change** (text in "Open hot spots"): the
     executed-instructions count of a guest depends on when the translation cache is flushed, so results differ
     between hosts and between versions that generate code of a different size.
@@ -278,6 +277,35 @@ time either way). Results are bit-identical to pristine `master` in both cases.
 `master` regressed against 1.17.0 for W1a on this host (0.92 vs 3.80): `MonitorCondition` waiters now block
 (`Monitor.Wait`) after a short spin instead of spinning with `SemaphoreSlim` (8a9ad433d, "Block instead of yielding on
 a loaded host"), so every hand-off is a kernel wake-up.
+
+### Topic 2 as the default (H1, n=6)
+
+No option set in any column. "topics 1–14" is tlib `cbc8e944` with infrastructure `9b77cec54`; "default on" adds
+the one commit that makes `ExecuteSinksOnTimeSourceThread` true by default (infrastructure `e21fa3e40`). Raw data:
+`perf-results/h1-master-final5.jsonl`.
+
+| Workload | `master` | topics 1–14 | default on |
+|---|---|---|---|
+| W2 MPU, Zephyr-style | 2.063 ± 0.021 | 3.777 ± 0.015 (1.83×) | 6.206 ± 0.033 (**3.01×**) |
+| W2 MPU, FreeRTOS-MPU-style | 2.249 ± 0.017 | 4.256 ± 0.031 (1.89×) | 7.806 ± 0.044 (**3.47×**) |
+| W3 Cortex-A9, PMU off ¹ | 1.944 | 3.388 (1.74×) | 5.400 (**2.78×**) |
+| W3 Cortex-A9, PMU on ¹ | 1.939 | 3.323 (1.71×) | 5.259 (2.71×) |
+| W3 Cortex-A9, PMU on + overflow IRQs ¹ | 1.737 | 2.732 (1.57×) | 3.909 (2.25×) |
+| W4 Zedboard Linux, first 3 s | 0.437 ± 0.005 | 1.071 ± 0.011 (2.45×) | 1.244 ± 0.043 (**2.84×**) |
+| W4 Zedboard Linux, seconds 4 to 8 | 1.725 ± 0.013 | 3.598 ± 0.056 (2.09×) | 4.563 ± 0.138 (**2.65×**) |
+| W4 nRF52840 Zephyr shell | 7.30 ± 0.37 | 13.0 ± 3.0 (1.78×) | 20.98 ± 0.08 (**2.88×**) |
+| W1b nRF52840 + STM32H753 hub, serial, 20 µs | 0.262 ± 0.003 | 0.392 ± 0.004 (1.50×) | 0.729 ± 0.008 (**2.79×**) |
+| W1a BLE pair, serial, 20 µs | 0.903 ± 0.005 | 0.951 ± 0.001 (1.05×) | 9.360 ± 0.062 (**10.4×**) |
+| W1a BLE pair, serial, 10 µs (live link) | 0.461 ± 0.003 | 0.480 ± 0.001 (1.04×) | 4.953 ± 0.045 (**10.7×**) |
+| W1a BLE pair, parallel, default quantum | 6.10 ± 0.21 | 11.7 ± 1.4 (1.92×) | 14.7 ± 1.7 (2.41×; within noise of the previous column) |
+| W4 HiFive Unleashed Linux (5 harts in parallel) | 0.293 ± 0.011 | 0.712 ± 0.031 (2.43×) | 0.713 ± 0.049 (not affected) |
+| W3 Cortex-A53 SMP Linux boot (4 cores in parallel) | 0.304 ± 0.009 | 0.547 ± 0.026 (1.80×) | 0.580 ± 0.008 (1.91×; within noise of the previous column) |
+
+¹ Medians of six runs (means: 1.944 ± 0.007 / 3.322 ± 0.160 / 5.263 ± 0.336; 1.939 ± 0.008 / 3.321 ± 0.016 /
+5.259 ± 0.009; 1.731 ± 0.027 / 2.685 ± 0.130 / 3.716 ± 0.350).
+
+The default only acts where one CPU executes at a time anyway: serial execution, and a time source with a single
+CPU. Machines with several CPUs in parallel execution keep one thread per CPU.
 
 ### Topic 14 on top of the thirteen (H1, n=6)
 
@@ -1169,3 +1197,19 @@ Times are local (CET).
   rejected with numbers: inline block header, inline exception check, optional aarch64 operations, lookup of the
   next block from generated code, spinning hand-offs, RISC-V `sfence.vma`. Open: x86-64 (decision 12), topic 2 as
   the default for one CPU (decision 13), and the items under "Open hot spots".
+- **22:37** (from 20:55) **Topic 2 made the default**, as decided by the user: `ExecuteSinksOnTimeSourceThread = true`
+  (infrastructure `topic/time-source-thread-default`, one commit on top of topic 2; on `topic/integration` as
+  `e21fa3e40`). Verification of that build against the one without it: all 14 configurations bit-identical (default
+  and 128 MiB cache); NUnit 635 tests: 629 pass, 6 skipped; Robot 1196 tests: 1194 pass, 1 skipped, 1 failed (vmnet
+  helper). RISC-V and multi-core suites, `-j 2`: `Icicle-Kit.Should Boot Linux` timed out once waiting for
+  "Starting network" (plus the usual start-up race in another suite). It passes 3 of 3 when the suite runs alone.
+  Repeated six times under load (three Linux suites in parallel) **with and without the default**: no failure of
+  that test in either; `BeagleV-Fire.Should Boot Buildroot From SD Card` failed 1 of 6 with and 3 of 6 without,
+  `Icicle-Kit.Should Flush Instruction Caches Concurrently` once without. These multi-hart Linux boots are flaky
+  under host load regardless of the default (they run their harts in parallel, where the default does not apply).
+  n=6 without any option (`perf-results/h1-master-final5.jsonl`, table in "Results"): W2 3.777 → 6.206, Cortex-A9
+  3.39 → 5.40, Zedboard 1.071 → 1.244 and 3.598 → 4.563, hub serial 20 µs 0.392 → 0.729, BLE pair serial 20 µs
+  0.951 → 9.360; HiFive and Cortex-A53 SMP unchanged.
+- **22:37** Rosetta installed on request (`softwareupdate --install-rosetta --agree-to-license`); x86-64 OrbStack
+  machine `renode-x64` (Ubuntu 24.04, .NET 10.0.404) set up; builds of pristine `master` and of the full stack
+  started there.
