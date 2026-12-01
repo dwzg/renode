@@ -1,0 +1,97 @@
+diff --git a/tools/perf/aarch64_backend_test/gen.c b/tools/perf/aarch64_backend_test/gen.c
+index b5eccf5a..b327b730 100644
+--- a/tools/perf/aarch64_backend_test/gen.c
++++ b/tools/perf/aarch64_backend_test/gen.c
+@@ -246,6 +246,77 @@ int main(void)
+         }
+     }
+ 
++    //  not, neg, extensions, rotations, and the logical operations with an inverted operand; the second operand
++    //  and the rotation amount are in a register of their own
++    enum { IN2 = 12 };
++    for(int bits = 32; bits <= 64; bits += 32) {
++        uint64_t m = bits == 32 ? 0xffffffffULL : UINT64_MAX;
++        for(int i = 0; i < interesting_count; i++) {
++            uint64_t in = interesting[i], in2 = i % 3 == 0 ? rnd() : interesting[(i * 7 + 3) % interesting_count];
++            snprintf(what, sizeof(what), "not%d", bits);
++            begin();
++            tcg_out_not(&ctx, bits, RES, IN);
++            end(what, "", in, 0, 0, 0, ~in & m);
++            snprintf(what, sizeof(what), "neg%d", bits);
++            begin();
++            tcg_out_neg(&ctx, bits, RES, IN);
++            end(what, "", in, 0, 0, 0, -in & m);
++            snprintf(what, sizeof(what), "andc%d", bits);
++            begin();
++            tcg_out_movi(&ctx, TCG_TYPE_I64, IN2, in2);
++            tcg_out_andc_reg(&ctx, bits, RES, IN, IN2);
++            end(what, "", in, 0, (int64_t)in2, 0, (in & ~in2) & m);
++            snprintf(what, sizeof(what), "orc%d", bits);
++            begin();
++            tcg_out_movi(&ctx, TCG_TYPE_I64, IN2, in2);
++            tcg_out_orc_reg(&ctx, bits, RES, IN, IN2);
++            end(what, "", in, 0, (int64_t)in2, 0, (in | ~in2) & m);
++            snprintf(what, sizeof(what), "eqv%d", bits);
++            begin();
++            tcg_out_movi(&ctx, TCG_TYPE_I64, IN2, in2);
++            tcg_out_eqv_reg(&ctx, bits, RES, IN, IN2);
++            end(what, "", in, 0, (int64_t)in2, 0, ~(in ^ in2) & m);
++            for(int from = 8; from < bits; from *= 2) {
++                uint64_t low = in & ((1ULL << from) - 1);
++                snprintf(what, sizeof(what), "ext%du to %d", from, bits);
++                begin();
++                tcg_out_extend(&ctx, bits, false, from, RES, IN);
++                end(what, "", in, 0, 0, 0, low);
++                snprintf(what, sizeof(what), "ext%ds to %d", from, bits);
++                begin();
++                tcg_out_extend(&ctx, bits, true, from, RES, IN);
++                end(what, "", in, 0, 0, 0, ((low >> (from - 1)) & 1 ? low | (UINT64_MAX << from) : low) & m);
++            }
++        }
++        for(int amount = -70; amount < 70; amount++) {
++            for(int k = 0; k < 3; k++) {
++                uint64_t in = k == 0 ? 0x8123456789abcdefULL : rnd();
++                int r = amount & (bits - 1);
++                uint64_t right = ror(in, r, bits), left = ror(in, (bits - r) & (bits - 1), bits);
++                //  the upper half of the register that holds the amount must not matter
++                uint64_t amount_reg = (uint64_t)(int64_t)amount ^ (k == 2 ? 0x5a00000000000000ULL : 0);
++                snprintf(what, sizeof(what), "rotr%d #imm", bits);
++                begin();
++                tcg_out_rotr_imm(&ctx, bits, RES, IN, amount);
++                end(what, "", in, 0, amount, 0, right);
++                snprintf(what, sizeof(what), "rotl%d #imm", bits);
++                begin();
++                tcg_out_rotr_imm(&ctx, bits, RES, IN, -amount);
++                end(what, "", in, 0, amount, 0, left);
++                snprintf(what, sizeof(what), "rotr%d reg", bits);
++                begin();
++                tcg_out_movi(&ctx, TCG_TYPE_I64, IN2, amount_reg);
++                tcg_out_rotr_reg(&ctx, bits, RES, IN, IN2);
++                end(what, "", in, 0, amount, 0, right);
++                snprintf(what, sizeof(what), "rotl%d reg", bits);
++                begin();
++                tcg_out_movi(&ctx, TCG_TYPE_I64, IN2, amount_reg);
++                tcg_out_rotl_reg(&ctx, bits, RES, IN, IN2);
++                end(what, "", in, 0, amount, 0, left);
++            }
++        }
++    }
++
+     //  loads and stores; the base register points into the middle of a buffer that holds a known pattern
+     static const int64_t offsets[] = { 0,    1,    2,    3,     4,     7,     8,     12,    16,    255,   256,   257,  264,
+                                        1000, 4092, 4095, 4096,  8190,  8191,  8192,  16380, 16384, 16388, 32760, 32764, 32768,
+diff --git a/tools/perf/aarch64_backend_test/run.sh b/tools/perf/aarch64_backend_test/run.sh
+index 8fd3c890..71b43b2c 100755
+--- a/tools/perf/aarch64_backend_test/run.sh
++++ b/tools/perf/aarch64_backend_test/run.sh
+@@ -20,7 +20,9 @@ FUNCTIONS=(tcg_out_movi tcg_out_movi32 tcg_out_movi_bits tcg_out_bitfield_move t
+     tcg_out_st_reg_offset tcg_out_st_offset tcg_out_subs_shift_reg tcg_out_cmp_shift_reg tcg_out_cmp
+     tcg_out_addsub_imm12 tcg_out_cmpi tcg_out_add_shift_reg tcg_out_add_reg tcg_out_add_imm tcg_out_sub_shift_reg
+     tcg_out_sub_reg tcg_out_sub_imm tcg_encode_logical_imm tcg_out_logical_imm tcg_out_and_reg tcg_out_and_imm
+-    tcg_out_or_reg tcg_out_or_imm tcg_out_xor_shift_reg tcg_out_xor_reg tcg_out_xor_imm)
++    tcg_out_or_reg tcg_out_or_imm tcg_out_xor_shift_reg tcg_out_xor_reg tcg_out_xor_imm tcg_out_not tcg_out_neg
++    tcg_out_logical_inverted_reg tcg_out_andc_reg tcg_out_orc_reg tcg_out_eqv_reg tcg_out_rotr_reg tcg_out_rotr_imm
++    tcg_out_rotl_reg tcg_out_extend)
+ 
+ cd "$WORK"
+ python3 "$HERE/extract.py" "$TLIB/tcg/aarch64/tcg-target.c" "${FUNCTIONS[@]}" > emitters.inc
