@@ -241,7 +241,8 @@ a loaded host"), so every hand-off is a kernel wake-up.
 
 ### All ten topics (H1, upstream `master`, n=6)
 
-"topics 1–7" is the stack of day 2, "all" adds topics 8, 9 and 10 (tlib `bfd3c3ea`). No option enabled unless the
+"topics 1–7" is the stack of day 2, "all" adds topics 8, 9 and 10 (tlib `topic/integration` `737a5785`; measured
+as `bfd3c3ea`, which differs from it only in line breaks, see the log). No option enabled unless the
 row says "inline". Linux boots from reset (first 3 s, Cortex-A53 first 2 s). Raw data:
 `perf-results/h1-master-final2.jsonl`.
 
@@ -393,8 +394,28 @@ Not measured: no x86-64 host was available.
 - **`helper_prepare_block_for_execution`**: 9–12 % of the CPU thread for branchy code (every executed block, every
   architecture). A QEMU-style single decrementing budget (one load, subtract, branch) would be cheaper than the
   helper, but changes tlib's instruction counting throughout.
-- **Cortex-A Linux boot**: bound by translation (`tcg_gen_code`, `temp_save`, `tcg_optimize` ~10 %) and page-table
-  walks (`get_phys_addr_v8`, `ldq_phys` ~6 %); not addressed.
+- **Linux boots after topics 8–10** (profile on H2): the generated code itself is ~18 % of all samples, the .NET JIT
+  10–18 % (the measured window starts at reset, so Renode's own start-up is in it), hand-offs between the CPU
+  threads and the time source 5–9 % (`ThreadNative_SpinWait`, `wake_up_q`; every quantum in the default execution
+  mode), `cpu_exec` 2–6 %, `helper_prepare_block_for_execution` 3 %, translation
+  (`tcg_reg_alloc_op`, `tcg_gen_code`, `tcg_optimize`, `tcg_liveness_analysis`, cache flushing) ~8 %.
+- **aarch64 backend, what is still "mvp"**: the optional operations (`ext*`, `not`, `neg`, `andc`, `rot`,
+  `deposit`, `movcond`, `bswap`, `div`) are disabled, so TCG expands them into several instructions or a helper
+  call; helper calls load the address with 3 instructions instead of a direct `BL` where it would reach;
+  `exit_tb` loads the address of the epilogue instead of branching to it. Each is small; the generated code is no
+  longer where most of the time goes.
+- **`save_globals` writes back and evicts every global at every guest memory access** (`TCG_OPF_CALL_CLOBBER`), on
+  the fast path too, on all hosts. Guest registers are therefore reloaded after every load and store. Newer QEMU
+  avoids this with out-of-line slow paths; a large change.
+- **RISC-V:** `sfence.vma` and `satp` writes still flush everything (no ASIDs, "TODO: handle ASID specific
+  fences"); 1 % of the flushes of the HiFive boot after topic 9. MXR changes still flush.
+- **Multi-core guests with the old atomics** (32-bit Arm, ...): every store takes a global mutex twice in the
+  helper (`acquire_global_memory_lock`/`release_global_memory_lock` around `register_address_access`), and the
+  hash table of stores is maintained around every store although such guests never read it (mixed machines need
+  it). Not measured: no such workload.
+- **`SocketServerProvider.WriterThreadBody` spins on a stopwatch** for a while after every write ("lowest possible
+  latency"): `clock_gettime` called from it is 6–8 % of all samples in the profiles of the two compute workloads
+  (W2, W3). A separate thread, so it only costs when cores are scarce; I did not look into which socket it serves.
 - **Bus accesses, what is left after topic 7** (profile of W1b on H2): the register framework itself
   (`PeripheralRegister.ReadInner`/`WriteInner` 14 % self: three loops over all fields with a virtual call per field
   and callback; aggregating the read masks per register would shorten one of them), locks on the way
@@ -731,4 +752,24 @@ Times are local (CET).
 - **08:35** Robot on the final build, `-j 4`: **1187 of 1189 passed**, 1 skipped, 1 failed
   (`Zedboard.Should Ping Over Vmnet Helper`, needs a host helper, fails on pristine `master`). The 1189 include the
   7 new cases of `riscv-sum.robot`. NUnit not repeated: no C# change since the last run.
+- **09:50** Final three-way run and comparisons (n=6), see "Results". Two findings that correct earlier statements:
+  **(1) topic 6 is worth far less once topic 8 is applied** — +4 % on the hub, nothing measurable on the Linux
+  boots. Its earlier +11–20 % came from the missing fast path of the aarch64 backend (every store called the
+  helper); proposal 6 and the summary now say so. **(2) The Zedboard platform has one Cortex-A9, not two**, so the
+  store gate of topic 8 (decision 9) is not exercised by any of my workloads and its cost is unmeasured; with and
+  without it Zedboard measures the same (0.853 ± 0.012 / 0.846 ± 0.018), as it must.
+- **10:00** Robot suites that do run multi-core 32-bit Arm or mixed machines (gate active): `zynqmp`, `zynqmp_linux`
+  (4 × Cortex-A53 + 2 × Cortex-R5), `ARM_Cortex-R8`, `arm-signals-unit`: 51/51 pass.
+- **10:15** RISC-V suites for topic 9, not part of the selection above: `riscv-isa-tests-1..3`,
+  `riscv-arch-tests-1..6`, `BeagleV-Fire`, `BeagleV-StarLight`, `Icicle-Kit` (4 harts, Linux), `SiFive-FU540`
+  (Linux), `Fomu` (RV32 Linux): 31/31 pass (three of them on a second, sequential run: the first hit the harness
+  race `FileExistsError: … /logs` at start-up and never ran).
+- **10:30** Every commit of `topic/aarch64-host-codegen` (7), `topic/riscv-sum-tlb` (2) and `topic/tcg-save-globals`
+  (1) builds on its own on tlib `master`, without warnings. tlib has a `.clang-format`: my backend changes had four
+  places that it formats differently (line breaks only); fixed in the commits they belong to. The file is identical
+  to the measured one with all whitespace removed, the emitter tests pass, and the Zedboard and HiFive boots are
+  bit-identical to the measured build.
+- **10:40** Pushed: tlib `topic/aarch64-host-codegen`, `topic/riscv-sum-tlb`, `topic/tcg-save-globals`; renode
+  `topic/riscv-sum-test`; `topic/integration` in all three forks (tlib `737a5785`, infrastructure `58173570c`,
+  renode `81ba8ab2`).
 

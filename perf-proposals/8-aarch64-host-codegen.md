@@ -106,7 +106,11 @@ is emitted with.
   every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for 14 configurations: BLE pair at 20 µs and 100 µs,
   single nRF52840s, nRF52840 + STM32H753, Cortex-M MPU and Cortex-A9 PMU workloads, Cortex-A53 SMP Linux, Zedboard
   Linux, HiFive Unleashed Linux, nRF52840 shell.
-- Robot: ROBOT_SUMMARY
+- Robot: 1189 tests (`tests/unit-tests/*.robot`, including `tb_overwrite`, `memory-invalidation`, `mpu`, `pmp`,
+  `riscv-sum`, and the NRF52840, STM32F4_Discovery, Zedboard, ARMv8M, ARMv8M-TrustZone,
+  ARMv8A-Linux, ARMv8R, ARMv8R-PMSA, HiFive_Unleashed, STM32H7 and nucleo_h753zi platform suites) on the build with
+  all proposals: 1187 passed, 1 skipped, 1 failed (`Zedboard.Should Ping Over Vmnet Helper`, which needs a host
+  helper and fails without the changes as well).
 
 ### Not done
 
