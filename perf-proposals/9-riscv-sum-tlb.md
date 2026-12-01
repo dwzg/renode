@@ -53,7 +53,14 @@ MXR is left alone (Linux doesn't toggle it on hot paths).
 **Results** (upstream `master` with proposals 1–8 applied, Apple M1, macOS, capacity = virtual/wall, mean ± sd,
 n=6):
 
-RESULTS_TABLE
+| Workload | before | 1: MPP | 2: SUM |
+|---|---|---|---|
+| HiFive Unleashed Linux, first 3 s | 0.540 ± 0.032 | 0.553 ± 0.041 (within noise) | **0.701 ± 0.058 (1.30×)** |
+
+Commit 1 removes 2.5 % of the flushes and is not measurable on its own. Other guests are not affected (Zedboard,
+Cortex-A53, Cortex-M and Cortex-A9 workloads: the same within their noise). The HiFive workload is the noisiest
+one I have (five harts in parallel execution); against pristine `master`, with all proposals, it goes from
+0.294 ± 0.014 to 0.661 ± 0.055.
 
 **Testing:**
 

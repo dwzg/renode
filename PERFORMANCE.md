@@ -5,9 +5,15 @@ Baseline: tag `v1.17.0` (renode `ab721d88`, renode-infrastructure `066a7f13c`, t
 
 ## Summary
 
-Seven topics, each a branch on upstream `master` in the `dwzg` forks, each with issue and PR text in
+Ten topics, each a branch on upstream `master` in the `dwzg` forks, each with issue and PR text in
 [`perf-proposals/`](perf-proposals). Nothing was opened upstream. Numbers: upstream `master`, Apple M1, native macOS,
 steady state, mean ± sd, n=6 (full tables in "Results").
+
+**All ten together, no option enabled, against pristine `master` (H1, n=6):** HiFive Unleashed Linux
+0.294 → 0.661 (**2.25×**), Zedboard Linux 0.442 → 0.849 (**1.92×**), Cortex-A53 SMP Linux boot 0.299 → 0.518
+(**1.73×**), MPU-heavy Cortex-M 2.06 → 3.04 (1.48×), Cortex-A9 compute 1.94 → 2.64 (1.37×), nRF52840 + STM32H753
+hub 0.262 → 0.388 (1.48×; **2.70×** with the opt-in of topic 2). Most of this comes from topic 8 and **applies to
+arm64 hosts only** (Apple Silicon, arm64 Linux); see the notes on x86-64 below.
 
 | # | Topic (repo, branch) | Default behaviour | Effect |
 |---|---|---|---|
@@ -16,17 +22,21 @@ steady state, mean ± sd, n=6 (full tables in "Results").
 | 5 | Idle quantum (infrastructure `topic/idle-quantum`, stacked on 2, 5 commits; tlib `topic/is-idle-export`) | **opt-in** `emulation SetGlobalIdleQuantum "0.001"` | BLE pair 20 µs 0.92 → 50.7 (**55×**), 10 µs (live link) 0.47 → 43.9 (94×); nRF52840 shell demo 6.6 → 42.8 |
 | 3 | MPU writes without needless TLB flushes (tlib `topic/arm-mpu-tlb-flush`, 2 commits) | unchanged, no option | MPU-heavy Cortex-M +16–17 % |
 | 4 | PMU block-header fix (tlib `topic/arm-pmu-block-header`, 2 commits) | unchanged, no option | 32-bit Cortex-A/R: +14 % with the PMU **off** (the helper was called for every block by mistake), +4–10 % with it on |
-| 6 | No address translation when marking TBs dirty (tlib `topic/mark-tbs-dirty-walk`, 1 commit) | unchanged, no option | **Zedboard Linux +20 %, Cortex-A53 Linux boot +14 %, HiFive Unleashed Linux +11 %**, STM32H753 polling a UART +17 %, MPU workload +3 % |
+| 6 | No address translation when marking TBs dirty (tlib `topic/mark-tbs-dirty-walk`, 1 commit) | unchanged, no option | on arm64 hosts **without topic 8**: Zedboard Linux +20 %, Cortex-A53 Linux boot +14 %, HiFive Unleashed Linux +11 %, STM32H753 polling a UART +17 %, MPU workload +3 %. **With topic 8 (and presumably on x86-64): +4 % for the UART-polling guest, nothing measurable on the Linux boots** |
 | 7 | Cheaper peripheral accesses: no allocations, no locked-range lookup when nothing is locked (infrastructure `topic/bus-access-allocations`, 5 commits) | unchanged, no option | register-polling guest (STM32H753 UART) **+30 %**; allocations 1698 → 122 MB per virtual second; MPU workload +1.5 % |
+| 8 | aarch64 host backend: shortest immediates, immediate offsets and operands, **inline TLB lookup** (tlib `topic/aarch64-host-codegen`, 7 commits) | unchanged, no option; **arm64 hosts only** | on top of 1–7: **Zedboard Linux +44 %, HiFive Unleashed Linux +44 %, Cortex-A53 boot +31 %**, hub +21 %, MPU workload +18 %, Cortex-A9 compute +21 % |
+| 9 | RISC-V: no TLB flush when `SUM` or `MPP` change (tlib `topic/riscv-sum-tlb`, 2 commits; test in renode `topic/riscv-sum-test`) | unchanged, no option; host-independent | **HiFive Unleashed Linux +27 %** (1.25 million flushes in its first 3 s, 96 % from SUM) |
+| 10 | `save_globals` without a call per global (tlib `topic/tcg-save-globals`, 1 commit) | unchanged, no option; host-independent | while code is translated: Cortex-A53 boot +12 %, Zedboard Linux +4–5 %; nothing at steady state |
 
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
 - `dwzg/renode-infrastructure`: `topic/time-sync-round-overhead` → `topic/serial-execution-on-time-source-thread` →
   `topic/idle-quantum` (stacked), `topic/bus-access-allocations`.
 - `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
-  `topic/mark-tbs-dirty-walk`.
-- `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/perf-benchmarks` (this
-  file, the proposals, tools and raw results on `master`), `perf/benchmarks` (the same on v1.17.0, with history).
+  `topic/mark-tbs-dirty-walk`, `topic/aarch64-host-codegen`, `topic/riscv-sum-tlb`, `topic/tcg-save-globals`.
+- `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/riscv-sum-test` (Robot
+  test for topic 9), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
+  `perf/benchmarks` (the same on v1.17.0, with history).
 - Everything combined, not for upstream: `topic/integration` in all three forks;
   `git clone --recursive -b topic/integration https://github.com/dwzg/renode` builds the measured stack.
 - The first versions on v1.17.0 are the `perf/*` branches of the infrastructure and tlib forks.
@@ -37,19 +47,29 @@ Targets:
   10× on `master` (2.2× on 1.17.0) and far more with topic 5; nRF52840 + STM32H753 UART hub **2.17×** (topics 2, 6
   and 7 together). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.34× — not reached.
 - **MPU-heavy Cortex-M: done** (no flush on region-number writes or unchanged values; only affected pages flushed).
-- **Cortex-A boot: partly.** PMU counting is cheaper and no longer runs when the PMU is off. Cheaper block
-  preparation was tried and **rejected** (slower). The public Cortex-A53 Linux boot gains nothing from topics 1–5
-  (tlib has no PMU counting for AArch64) but **+14 % from topic 6**: every slow-path store (all peripheral writes)
-  translated its address again with a full page-table walk; Zedboard (Cortex-A9) Linux gains +20 %.
+- **Cortex-A boot: 1.73× (Cortex-A53 SMP) and 1.92× (Zedboard) on arm64 hosts**, from topics 6, 8 and 10. PMU
+  counting is cheaper and no longer runs when the PMU is off. Cheaper block preparation was tried and **rejected**
+  (slower); `helper_prepare_block_for_execution` is still called for every block.
+- **Anything else the profiles reveal:** the aarch64 host backend (topic 8), RISC-V TLB flushes (topic 9, HiFive
+  Unleashed Linux **2.25×** in total), `save_globals` (topic 10), peripheral accesses (topic 7).
 - **Semantics:** all kept changes are bit-identical to the unchanged code on every workload (UART output, executed
   instructions and PC per CPU, RAM hash; fixed seed), including both options.
 
 Not reached / not measured:
 
-- **x86-64: not measured** (no host). **Linux arm64:** only in a VM on the same M1 (all topics measured there too);
-  see "Results".
-- The Linux boot workloads gain 11–20 % (topic 6), far from 2×; they remain bound by translation and the MMU.
-- The reported 20 % in `helper_prepare_block_for_execution` is untouched.
+- **x86-64: not measured** (no host), and what was measured here will not carry over one to one:
+  - **Topic 8 does nothing on x86-64 hosts**; the i386 backend already has all of it.
+  - **Topic 6 will gain less there.** On arm64 hosts every guest store called the store helper and with it
+    `helper_mark_tbs_as_dirty`; on x86-64 hosts only slow-path stores (peripherals, pages with code, TLB misses)
+    do. With topic 8 applied the same holds on arm64, and there **topic 6 is then worth +4 % on the hub
+    workload** (0.675 ± 0.018 → 0.704 ± 0.006, n=6) **and nothing measurable on the Linux boots** (Zedboard
+    0.839 ± 0.028 vs 0.847 ± 0.005, HiFive 0.686 ± 0.062 vs 0.698 ± 0.054). The +11–20 % reported for it earlier
+    were real on arm64 hosts without topic 8, but they are not what an x86-64 host should expect.
+  - Topics 9 and 10 are host-independent code, but measured on arm64 only.
+- **Linux arm64:** only in a VM on the same M1; see "Results".
+- Without any opt-in the BLE pair still gains only 1.04× on `master`.
+- The reported 20 % in `helper_prepare_block_for_execution` is untouched (5–9 % of the samples on the compute
+  workloads after topic 8).
 
 Needs your decision:
 
@@ -57,8 +77,9 @@ Needs your decision:
    whenever it cannot prove the thread is parked) but changes which thread runs CPU code; I kept it opt-in.
    Topic 5 changes how fast host input is seen (≤ `IdleQuantum`) and the number of sync points.
 2. **Order of the PRs.** 1 → 2 → 5 are stacked (2 uses `MonitorCondition.HasWaiters` from 1); 3, 4, 6, 7 and the
-   tlib part of 5 are independent. Topic 5 needs the tlib export merged first to have any effect. My suggestion:
-   start with 6 (one commit in tlib, no option, the widest effect: every platform with peripherals), then 7, 3, 4,
+   tlib part of 5 are independent, and so are 8, 9 and 10. Topic 5 needs the tlib export merged first to have any
+   effect. My suggestion: start with the small, host-independent tlib fixes — 9 (RISC-V, comes with a test), 10 and
+   6 (one commit each) —, then 8 (the largest gain, but arm64 hosts only and the most code to review), 7, 3, 4,
    then the time-framework series.
 3. **The upstream regression** on `master` for small quanta (BLE pair 3.80 on 1.17.0 → 0.92; commit 8a9ad433d)
    is worth reporting on its own, and so is the **race when single-stepping several CPUs under serial execution**
@@ -70,13 +91,27 @@ Needs your decision:
    the BLE link only comes up at 10 µs (also on pristine `master`), so at 20 µs the pair merely scans/advertises.
    Both are measured and both gain about the same (10× inline; 55× / 94× with the idle quantum). If your own
    firmware links at 20 µs, a run of `tools/perf/suite.sh w1-quick` with it would be the number to quote upstream.
-7. New commits made in this session carry `Co-Authored-By` / `Claude-Session` trailers (the Robot test and the
-   `perf/benchmarks` commits, topics 6 and 7); the commits of topics 1–5 do not. Strip or add as you prefer before
+7. New commits made in this session carry `Co-Authored-By` / `Claude-Session` trailers (the Robot tests and the
+   `perf/benchmarks` commits, topics 6 to 10); the commits of topics 1–5 do not. Strip or add as you prefer before
    proposing.
 8. **Commit identity.** Git has no `user.name`/`user.email` configured on this machine, so every commit on the
    topic branches carries the automatically derived `<login>@<hostname>` address — already pushed to the public
    forks. Before proposing anything, set the identity you want (it must match the CLA) and let me rewrite the
    authors, or do it with `git rebase --exec 'git commit --amend --reset-author --no-edit'`.
+9. **Topic 8: keep arm64 hosts as they are, or match x86-64 hosts?** For guests with the old atomics (32-bit Arm,
+   ...) on machines with several cores, the store helper cancels the reservations other cores hold on the written
+   address. The i386 backend skips the helper on a TLB hit; the aarch64 backend never did, because it had no fast
+   path. I kept the stricter behaviour: on such machines stores still call the helper, only loads use the inline
+   lookup. Dropping that is a one-line change and makes the two hosts behave the same. **I could not measure what it
+   costs:** none of my workloads is a multi-core 32-bit Arm machine running software (the Zedboard platform has one
+   Cortex-A9, so it is not affected: 0.853 ± 0.012 with the gate, 0.846 ± 0.018 without). Proposal 8 describes both.
+10. **A possible bug in the i386 backend, found while testing topic 8:** the inline TLB comparison lets an 8-byte
+    access at an address ≡ 4 (mod 8) match an entry that has the `TLB_ONE_SHOT` flag (bit 2) set, skipping the
+    re-check the flag is there for. My first aarch64 version had the same flaw and the test caught it; I could not
+    try it on x86-64. The text is at the end of `perf-proposals/8-aarch64-host-codegen.md` if you want to report it.
+11. **Topic 9, first commit (MPP):** correct by my reading of the specification and of `get_physical_address` /
+    `pmp.c`, but its gain alone is within noise (it removes 2.5 % of the flushes). It is separate from the SUM
+    commit so that upstream can take or drop it.
 
 ## Hosts
 
@@ -203,6 +238,34 @@ time either way). Results are bit-identical to pristine `master` in both cases.
 `master` regressed against 1.17.0 for W1a on this host (0.92 vs 3.80): `MonitorCondition` waiters now block
 (`Monitor.Wait`) after a short spin instead of spinning with `SemaphoreSlim` (8a9ad433d, "Block instead of yielding on
 a loaded host"), so every hand-off is a kernel wake-up.
+
+### All ten topics (H1, upstream `master`, n=6)
+
+"topics 1–7" is the stack of day 2, "all" adds topics 8, 9 and 10 (tlib `bfd3c3ea`). No option enabled unless the
+row says "inline". Linux boots from reset (first 3 s, Cortex-A53 first 2 s). Raw data:
+`perf-results/h1-master-final2.jsonl`.
+
+| Workload | `master` | topics 1–7 | all |
+|---|---|---|---|
+| W4 HiFive Unleashed Linux | 0.294 ± 0.014 | 0.355 ± 0.018 (1.21×) | 0.661 ± 0.055 (**2.25×**) |
+| W4 Zedboard Linux | 0.442 ± 0.003 | 0.563 ± 0.007 (1.27×) | 0.849 ± 0.027 (**1.92×**) |
+| W3 Cortex-A53 SMP Linux boot | 0.299 ± 0.009 | 0.373 ± 0.021 (1.25×) | 0.518 ± 0.023 (**1.73×**) |
+| W2 MPU, Zephyr-style | 2.062 ± 0.020 | 2.573 ± 0.010 (1.25×) | 3.042 ± 0.013 (1.48×) |
+| W2 MPU, FreeRTOS-MPU-style | 2.248 ± 0.020 | 2.774 ± 0.008 (1.23×) | 3.290 ± 0.044 (1.46×) |
+| W3 Cortex-A9, PMU off | 1.936 ± 0.017 | 2.192 ± 0.012 (1.13×) | 2.644 ± 0.015 (1.37×) |
+| W3 Cortex-A9, PMU on | 1.937 ± 0.006 | 2.080 ± 0.050 (1.07×) | 2.505 ± 0.190 (1.29×) |
+| W3 Cortex-A9, PMU on + overflow IRQs | 1.731 ± 0.005 | 1.798 ± 0.007 (1.04×) | 2.267 ± 0.004 (1.31×) |
+| W1b nRF52840 + STM32H753 hub, serial, 20 µs | 0.262 ± 0.003 | 0.349 ± 0.002 (1.33×) | 0.388 ± 0.005 (1.48×) |
+| W1b the same, inline | 0.261 ± 0.002 (no option) | 0.581 ± 0.006 (2.23×) | 0.705 ± 0.005 (**2.70×**) |
+| W1a BLE pair, serial, 10 µs (live link) | 0.460 ± 0.002 | 0.480 ± 0.001 (1.04×) | 0.480 ± 0.001 (1.04×) |
+| W1a the same, inline | 0.458 ± 0.004 (no option) | 4.865 ± 0.056 (10.6×) | 4.914 ± 0.068 (10.7×) |
+| W4 nRF52840 Zephyr shell | 6.75 ± 0.78 | 10.6 ± 1.2 | 11.2 ± 1.1 (noise between the last two) |
+
+Single machines with serial execution and "inline" (topics 1–7 → all): W2 Zephyr-style 3.582 ± 0.012 → 4.544 ± 0.027
+(1.27×), Cortex-A9 with the PMU off 2.939 ± 0.011 → 3.841 ± 0.011 (1.31×).
+
+The BLE pair is idle more than 99 % of the time, so cheaper guest code changes nothing there; its gain is in
+topics 2 and 5.
 
 ### Topics 8–10 step by step (H1, upstream `master` with topics 1–7 as the base, n=6)
 
@@ -654,4 +717,18 @@ Times are local (CET).
   passes on the unchanged build too and fails as expected for two deliberate errors (stale entries after clearing
   SUM; no flush with MPRV).
 - **07:15** Building the per-step snapshots for the n=6 runs; determinism for the last step is running.
+- **07:40** Build with everything (incl. the callee-saved commit): determinism 14/14 identical to the build with
+  topics 1–7. Robot, 1189 tests with `-j 6`: 15 failures, all `[Errno 49] Can't assign requested address` again —
+  this time nothing else was running. The tests finish faster now and open more connections per second than macOS
+  has local ports to recycle. The four affected suites pass alone (107/107); later runs use `-j 4`.
+- **08:20** Per-step run (n=6, six workloads, nine builds), see "Results". Decisions from it: callee-saved registers
+  **rejected** (W2 −0.8 % at low noise, nothing consistent elsewhere); `save_globals` kept (Cortex-A53 boot +12 %);
+  the four "immediate operand" commits kept (+0.8–1.7 % at steady state, and the TLB lookup is emitted with them).
+  HiFive: one unexplained outlier run in the "load/store offsets" column.
+- **08:25** Final build = topics 1–7 + 8 (7 commits) + 10 + 9, tlib `bfd3c3ea`. Determinism **14/14 identical** to
+  the build with topics 1–7 (and that one to pristine `master`, see day 2); the variant without the store gate
+  (decision 9) is identical too for the Zedboard boot.
+- **08:35** Robot on the final build, `-j 4`: **1187 of 1189 passed**, 1 skipped, 1 failed
+  (`Zedboard.Should Ping Over Vmnet Helper`, needs a host helper, fails on pristine `master`). The 1189 include the
+  7 new cases of `riscv-sum.robot`. NUnit not repeated: no C# change since the last run.
 

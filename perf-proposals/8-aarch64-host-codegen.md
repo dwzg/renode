@@ -1,6 +1,6 @@
 # Proposal 8 (tlib): shorter code and an inline TLB lookup from the aarch64 host backend
 
-Branch: `dwzg/tlib` `topic/aarch64-host-codegen` (8 commits, based on `master` c9eea673, independent of the other
+Branch: `dwzg/tlib` `topic/aarch64-host-codegen` (7 commits, based on `master` c9eea673, independent of the other
 topics; only `tcg/aarch64/tcg-target.c`, plus one flag in `tcg/tcg.[ch]` set from `atomic.c`). The commit messages
 need the issue number.
 
@@ -24,15 +24,12 @@ This only affects **arm64 hosts** (Apple Silicon, arm64 Linux). Nothing changes 
   code, unlike in the i386 backend, so every guest load and store is a call of a C function, also when the address
   is in the TLB and backed by RAM. In profiles of Linux guests on an arm64 host `__ldl_mmu`, `__stl_mmu` and what
   the store helper calls (`helper_mark_tbs_as_dirty`, the global memory lock) are 15–20 % of all samples.
-- Only R0–R15 are available to the register allocator. All of them are clobbered by calls, so every temporary
-  that lives across a helper call or a guest memory access is spilled and reloaded, although the prologue saves
-  R19–R28.
 
 ## PR description
 
 **Title:** tcg: Shorter code and an inline TLB lookup for aarch64 hosts
 
-Eight commits, each one step:
+Seven commits, each one step:
 
 1. **Shortest sequence for immediates**: MOVZ or MOVN for the first 16-bit chunk that differs from zeros/ones, MOVK
    only for the others that differ. `tcg_out_movi64` keeps its fixed length for the one user that depends on it
@@ -49,7 +46,6 @@ Eight commits, each one step:
    `addr_read`/`addr_write` of the TLB entry and access the host memory on a hit; call the helper as before on a
    miss, which includes unaligned and page-crossing accesses and entries with flag bits (MMIO, `TLB_NOTDIRTY`,
    `TLB_ONE_SHOT`, invalid). Skipped when `use_tlb` is off (memory access hooks, custom IDAU handler).
-8. **Callee-saved registers** R19–R26 available to the allocator and picked first.
 
 ### Behaviour
 
@@ -63,8 +59,9 @@ Guest-visible behaviour on arm64 hosts is unchanged. Two points deserve a look:
   `register_address_access`, which cancels the reservations *other* cores hold on the address. The i386 backend
   skips this on a TLB hit. To keep arm64 hosts exactly as they are, commit 7 adds a flag to the TCG context
   (set in `register_in_atomic_memory_state`) and stores keep calling the helper when it is set and several cores
-  are registered. **If you prefer the behaviour of x86-64 hosts, drop the flag**: Zedboard (2 × Cortex-A9) Linux
-  gains another NOGATE_GAIN from it (0.NOGATE_A vs 0.NOGATE_B, n=6), and its first 3 s stay bit-identical.
+  are registered; their loads use the inline lookup. **If you prefer the behaviour of x86-64 hosts, drop the
+  flag** (one line in `tcg_qemu_st_uses_tlb`). I have no multi-core 32-bit Arm workload to say what it is worth;
+  single-core machines and guests with the hash table of stores (RISC-V, AArch64) are not affected by it.
 - **A flag bit that collides with the alignment check.** The lookup keeps the low bits of the address in the
   comparison so that unaligned accesses miss. Bit 2 of a TLB entry is `TLB_ONE_SHOT`, so for 8-byte accesses
   (mask `TARGET_PAGE_MASK | 7`) an address ≡ 4 (mod 8) compares equal to an entry *with that flag set*: a false
@@ -77,7 +74,23 @@ Guest-visible behaviour on arm64 hosts is unchanged. Two points deserve a look:
 Upstream `master` with proposals 1–7 applied, Apple M1, macOS, capacity = virtual/wall, mean ± sd, n=6, builds
 interleaved. Each column adds one or more commits to the previous one.
 
-RESULTS_TABLE
+| Workload | before | 1: immediates | 2: load/store offsets | 3–6: immediate operands | 7: inline TLB lookup | total |
+|---|---|---|---|---|---|---|
+| Zedboard Linux, first 3 s | 0.560 ± 0.007 | 0.590 ± 0.014 | 0.629 ± 0.016 | 0.645 ± 0.013 | 0.808 ± 0.026 | **1.44×** |
+| HiFive Unleashed Linux, first 3 s | 0.357 ± 0.021 | 0.367 ± 0.031 | 0.387 ± 0.026 ¹ | 0.397 ± 0.024 | 0.514 ± 0.039 | **1.44×** |
+| 4 × Cortex-A53 Linux, coreboot + ATF + kernel, first 2 s | 0.369 ± 0.009 | 0.389 ± 0.018 | 0.415 ± 0.020 | 0.429 ± 0.033 | 0.484 ± 0.020 | 1.31× |
+| nRF52840 + STM32H753 polling a UART, serial, 20 µs ² | 0.579 ± 0.007 | 0.585 ± 0.014 | 0.611 ± 0.013 | 0.603 ± 0.019 | 0.698 ± 0.013 | 1.21× |
+| Cortex-M4, MPU reprogrammed on each context switch | 2.582 ± 0.012 | 2.738 ± 0.007 | 2.902 ± 0.010 | 2.924 ± 0.006 | 3.036 ± 0.009 | 1.18× |
+| Cortex-A9 compute loop ³ | 2.19 | 2.37 | 2.62 | 2.66 | 2.66 | 1.21× |
+
+¹ Five runs; the sixth gave 1.006, which I can't explain and did not reproduce (mean of all six 0.490 ± 0.254).
+² With proposal 2 ("execute CPUs on the time source thread") enabled.
+³ Medians of six runs: this workload has an occasional slow run (2.0–2.3) with and without the PR, which blurs
+the means (2.12 ± 0.11, 2.31 ± 0.14, 2.62 ± 0.01, 2.60 ± 0.16, 2.50 ± 0.25).
+
+Commits 3–6 on their own are worth +0.8 % on the Cortex-M workload (2.902 ± 0.010 → 2.924 ± 0.006) and +1.7 % on
+the Cortex-A9 one; on the others the difference is within noise. Commits 3–5 are also what the lookup of commit 7
+is emitted with.
 
 ### Testing
 
@@ -99,6 +112,9 @@ RESULTS_TABLE
 
 - The barrier (`dmb`) after every guest store could be limited to machines with several cores, like `tcg_gen_mb`.
   No measurable gain on an M1 (+0.1–0.4 %, n=3), so I left it.
+- Making the callee-saved registers R19–R26 available to the allocator (only R0–R15 are, all clobbered by calls):
+  tried, no consistent gain (−0.8 % on the Cortex-M workload, within noise elsewhere), because globals are written
+  back and evicted at every call and guest memory access anyway.
 - Still disabled: the optional operations (`ext*`, `not`, `neg`, `andc`, `rot`, `deposit`, `movcond`, `bswap`,
   `div`), direct `BL` for helper calls, a direct branch to the epilogue in `exit_tb`.
 
