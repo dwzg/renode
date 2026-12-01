@@ -74,7 +74,7 @@ one I have (five harts in parallel execution); against pristine `master`, with a
   and PC of all five harts, SHA-256 of RAM, serial execution, fixed seed).
 - Robot: 1189 tests (`tests/unit-tests/*.robot`, including `tb_overwrite`, `memory-invalidation`, `mpu`, `pmp`,
   `riscv-sum`, and the NRF52840, STM32F4_Discovery, Zedboard, ARMv8M, ARMv8M-TrustZone,
-  ARMv8A-Linux, ARMv8R, ARMv8R-PMSA, HiFive_Unleashed, STM32H7 and nucleo_h753zi platform suites) on the build with
+  ARMv8A-Linux, ARMv8R, ARMv8R-PMSA and nucleo_h753zi platform suites) on the build with
   all proposals: 1187 passed, 1 skipped, 1 failed (`Zedboard.Should Ping Over Vmnet Helper`, which needs a host
   helper and fails without the changes as well).
 - The RISC-V suites outside of that selection: `riscv-isa-tests-1..3`, `riscv-arch-tests-1..6`, and the platform
