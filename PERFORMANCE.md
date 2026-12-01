@@ -204,6 +204,43 @@ time either way). Results are bit-identical to pristine `master` in both cases.
 (`Monitor.Wait`) after a short spin instead of spinning with `SemaphoreSlim` (8a9ad433d, "Block instead of yielding on
 a loaded host"), so every hand-off is a kernel wake-up.
 
+### Topics 8–10 step by step (H1, upstream `master` with topics 1–7 as the base, n=6)
+
+No option enabled except "inline" for the hub. Each column adds commits to the one on its left; Linux boots from
+reset (first 3 s, Cortex-A53 first 2 s), the others at steady state. Raw data: `perf-results/h1-master-a64-steps.jsonl`.
+
+| Workload | topics 1–7 | + immediates (8.1) | + load/store offsets (8.2) | + immediate operands (8.3–8.6) | + inline TLB lookup (8.7) | + callee-saved (rejected) | + `save_globals` (10) | + RISC-V MPP (9.1) | + RISC-V SUM (9.2) |
+|---|---|---|---|---|---|---|---|---|---|
+| HiFive Unleashed Linux | 0.357 ± 0.021 | 0.367 ± 0.031 | 0.490 ± 0.254 ¹ | 0.397 ± 0.024 | 0.514 ± 0.039 | 0.533 ± 0.025 | 0.540 ± 0.032 | 0.553 ± 0.041 | **0.701 ± 0.058 (1.96×)** |
+| Zedboard Linux | 0.560 ± 0.007 | 0.590 ± 0.014 | 0.629 ± 0.016 | 0.645 ± 0.013 | 0.808 ± 0.026 | 0.835 ± 0.026 | 0.867 ± 0.035 | 0.884 ± 0.016 ² | 0.876 ± 0.025 ² (1.56×) |
+| Cortex-A53 SMP Linux boot | 0.369 ± 0.009 | 0.389 ± 0.018 | 0.415 ± 0.020 | 0.429 ± 0.033 | 0.484 ± 0.020 | 0.464 ± 0.018 | 0.518 ± 0.022 | 0.521 ± 0.016 ² | 0.513 ± 0.024 ² (1.39×) |
+| W2 MPU, Zephyr-style | 2.582 ± 0.012 | 2.738 ± 0.007 | 2.902 ± 0.010 | 2.924 ± 0.006 | 3.036 ± 0.009 | 3.011 ± 0.008 | 3.004 ± 0.010 | 3.011 ± 0.009 ² | 3.014 ± 0.010 ² (1.17×) |
+| W3 Cortex-A9, PMU off ³ | 2.124 ± 0.107 | 2.310 ± 0.137 | 2.618 ± 0.008 | 2.597 ± 0.165 | 2.499 ± 0.247 | 2.649 ± 0.005 | 2.662 ± 0.012 | 2.660 ± 0.011 ² | 2.649 ± 0.018 ² (1.25×) |
+| W1b nRF52840 + STM32H753 hub, 20 µs, inline | 0.579 ± 0.007 | 0.585 ± 0.014 | 0.611 ± 0.013 | 0.603 ± 0.019 | 0.698 ± 0.013 | 0.699 ± 0.014 | 0.705 ± 0.015 | 0.707 ± 0.014 ² | 0.700 ± 0.017 ² (1.21×) |
+
+¹ One of the six runs gave 1.006, the other five 0.387 ± 0.026 (median of all six: 0.400). Not reproduced; I have no
+explanation.
+² Same code as the column to the left for this guest (the RISC-V commits don't touch it): the differences between
+these columns show the noise of the workload.
+³ The PMU workload has an occasional slow run (2.0–2.3 instead of 2.6) in several columns, as it has on pristine
+`master`. Medians: 2.19, 2.37, 2.62, 2.66, 2.66, 2.65, 2.66, 2.66, 2.65.
+
+What beats the noise, per step:
+
+- **Immediates (8.1):** W2 +6.0 %, Zedboard +5.3 %, Cortex-A53 +5.5 %, PMU +8 % (medians).
+- **Load/store offsets (8.2):** W2 +6.0 %, PMU +10 %, Zedboard +6.7 %, Cortex-A53 +6.8 %, hub +4.5 %.
+- **Immediate operands (8.3–8.6, four commits):** W2 +0.8 % (2.902 ± 0.010 → 2.924 ± 0.006) and PMU +1.7 %
+  (median); within noise on the others. Commits 8.3–8.5 are also what the TLB lookup of 8.7 is built from.
+- **Inline TLB lookup (8.7):** Zedboard +25 %, HiFive +30 %, hub +16 %, Cortex-A53 +13 %, W2 +3.8 %.
+- **Callee-saved registers: rejected** (W2 −0.8 %; everything else within noise), see "Tried and rejected". The
+  three columns to its right were measured with it; the final build is without it.
+- **`save_globals` (10):** only matters where code is translated: Cortex-A53 boot +11.7 % (0.464 ± 0.018 →
+  0.518 ± 0.022; the three columns with identical code average 0.517, n=18), Zedboard +3.8 % (identical-code
+  average 0.876 vs 0.835, +4.9 %); nothing at steady state (W2, PMU, hub).
+- **RISC-V MPP (9.1):** HiFive 0.540 ± 0.032 → 0.553 ± 0.041: **within noise** on its own (it removes 2.5 % of the
+  flushes).
+- **RISC-V SUM (9.2):** HiFive 0.553 ± 0.041 → 0.701 ± 0.058 (+27 %).
+
 ### v1.17.0, H1, .NET 8 (steady state, n=6)
 
 | Workload | v1.17.0 | all topics | inline |
@@ -273,6 +310,10 @@ Not measured: no x86-64 host was available.
 | Host pinning in the VM (`taskset`) | 1 vCPU 1.74 ± 0.11, 2 vCPUs 1.49 ± 0.20, 4 vCPUs 2.72 ± 0.44 | changes the cost model, does not help |
 | Zephyr `userspace`/`mem_protect` ztests as W2 | done in < 0.25 s virtual | too short to measure; kept as correctness tests |
 | Cortex-A53 Linux boot as PMU workload | PMU helper absent from the profile | tlib has PMU counting for 32-bit ARM only |
+| aarch64 backend: `dmb` after guest stores only when several cores are registered | W2 3.005 → 3.013, PMU 2.655 → 2.658, Zedboard 0.823 → 0.827, HiFive 0.525 → 0.538 ± 0.03 (n=3) | within noise on an M1 |
+| aarch64 backend: callee-saved registers R19–R26 for the allocator, picked first | W2 3.036 ± 0.009 → 3.011 ± 0.008 (−0.8 %); Cortex-A53 boot 0.484 ± 0.020 → 0.464 ± 0.018; Zedboard 0.808 ± 0.026 → 0.835 ± 0.026; HiFive 0.514 ± 0.039 → 0.533 ± 0.025 (n=6) | no consistent gain: slightly slower where the noise is low, within noise elsewhere. Globals are evicted at every call and guest memory access anyway (`save_globals`), so only short-lived temporaries could profit |
+| Not maintaining the hash table of stores around stores of guests that never read it (32-bit Arm, ...) | not built | mixed machines (e.g. Cortex-A53 + Cortex-R5 on one bus) need the stores of every core recorded |
+| Skipping the global memory lock in the store helper when no reservation exists (old atomics) | not built | would widen the existing window between cancelling reservations and the store itself in parallel execution |
 
 ## Open hot spots and ideas (not done)
 
@@ -605,7 +646,7 @@ Times are local (CET).
   bookkeeping around stores for guests that never read the table (32-bit Arm) — mixed machines (Cortex-A53 +
   Cortex-R5) need the stores of all cores recorded.
 - **06:40** **RISC-V: 1.25 million full TLB flushes in the first 3 virtual seconds of the HiFive Unleashed Linux
-  boot** (counted with a temporary build): 97 % from writes to `sstatus` that change SUM (Linux sets it before and
+  boot** (counted with a temporary build): 96 % from writes to `sstatus` that change SUM (Linux sets it before and
   clears it after every access to user memory), 2.5 % from MPP changing on MRET while MPRV is clear. Two commits:
   no flush for MPP while MPRV is clear; supervisor mode with SUM set gets the MMU mode of the reserved privilege
   level 2, so both sets of entries coexist (flush kept while MPRV is set, as machine mode shares one TLB for both).

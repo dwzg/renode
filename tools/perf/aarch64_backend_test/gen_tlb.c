@@ -13,6 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+//  C symbols have a leading underscore in Mach-O object files, but not in ELF ones
+#ifdef __APPLE__
+#define SYMBOL_PREFIX "_"
+#else
+#define SYMBOL_PREFIX ""
+#endif
+
 #include "tlb_layout.h"
 
 typedef struct {
@@ -84,14 +91,14 @@ static TCGContext ctx;
 static void emit(const char *name)
 {
     fprintf(asm_file,
-            ".globl _%s\n.p2align 2\n_%s:\n  stp x27, x28, [sp, #-32]!\n  str x30, [sp, #16]\n  mov x27, x1\n  mov x10, x0\n"
+            ".globl " SYMBOL_PREFIX "%s\n.p2align 2\n" SYMBOL_PREFIX "%s:\n  stp x27, x28, [sp, #-32]!\n  str x30, [sp, #16]\n  mov x27, x1\n  mov x10, x0\n"
             "  mov x11, x2\n  mov x9, #0\n",
             name, name);
     for(uint8_t *p = code; p < ctx.code_ptr; p += 4) {
         uint32_t v;
         memcpy(&v, p, 4);
         if((v & 0xffe0001f) == 0xd4200000) {
-            fprintf(asm_file, "  bl _%s\n", helper_names[(v >> 5) & 0xffff]);
+            fprintf(asm_file, "  bl " SYMBOL_PREFIX "%s\n", helper_names[(v >> 5) & 0xffff]);
         } else {
             fprintf(asm_file, "  .inst 0x%08x\n", v);
         }
