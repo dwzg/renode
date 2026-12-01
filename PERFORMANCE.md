@@ -570,3 +570,47 @@ Times are local (CET).
   **State: plan done as far as it can be on this hardware.** Open: x86-64 numbers; the Linux boots are at
   1.14–1.27×, not 2×; `helper_prepare_block_for_execution` untouched; register framework and the remaining locks on
   the bus path (see "Open hot spots").
+
+### Day 3 (2026-12-01): "more performance" — the aarch64 host backend and RISC-V TLB flushes
+
+- **04:20** Profiled the three Linux boots on the final stack (H2, `perf`). Zedboard: `__ldl_mmu` 6.1 %,
+  `__stl_mmu` 3.9 %, `helper_mark_tbs_as_dirty` 4.7 %, global memory lock 1.9 %; HiFive: `memset` from `tlb_flush`
+  5.5 %, `temp_save` 7.6 %. Reading the callers led to **tlib's TCG backend for aarch64 hosts**
+  (`tcg/aarch64/tcg-target.c`, "mvp version"): every immediate is MOVZ + 3 MOVK, every access to a field of the CPU
+  state (so every guest register that is read or written back) is 4 instructions for the offset + a register-offset
+  load/store, shifts/adds/compares with constants go through the temporary register, and **there is no inline TLB
+  lookup: every guest load and store calls the softmmu helper**. The i386 backend has all of this. This also
+  explains topic 6: on aarch64 hosts every store reached `helper_mark_tbs_as_dirty`; on x86-64 hosts only the
+  slow-path ones do, so **topic 6 will gain much less on x86-64 than the numbers measured here**.
+- **05:00** Backend, step by step on top of topics 1–7 (quick runs, n=3; the n=6 table follows): shortest immediates
+  +6–14 %; immediate offsets for loads and stores another +5–10 %; immediate forms of shifts/add/sub/cmp/logic and
+  constants as operands +1–3 %; inline TLB lookup Zedboard +27 %, HiFive +30 %, W2/PMU +4–5 %.
+  Test for the emitters: `tools/perf/aarch64_backend_test` extracts the functions from `tcg-target.c`, calls them
+  and **executes what they emit** (76 200 cases for the arithmetic and load/store forms; 230 000 checks for the TLB
+  lookup: hits, misses, flag bits, alignment, three table offsets, 32/64-bit and little/big-endian guests).
+  Mutation checks: six deliberate encoding errors are all caught.
+- **05:40** The TLB test found an error in my first version, which the i386 backend has too: the comparison keeps
+  the low bits of the address to reject unaligned accesses, but bit 2 of a TLB entry is the `TLB_ONE_SHOT` flag, so
+  a 64-bit access at an address ≡ 4 (mod 8) matches an entry with that flag set and skips the helper (and with it
+  the MPU check the flag exists for). Fixed for aarch64 by testing the alignment of 64-bit accesses separately
+  (TST + CCMP). **The i386 backend is unchanged; worth an upstream report** (see decisions).
+- **06:00** Semantics of the inline lookup. On a hit the helper isn't called, so (a) `mark_tbs_containing_pc_as_dirty`
+  doesn't run: equivalent, because it only does something for pages that hold translated code of this CPU, and
+  those have `TLB_NOTDIRTY` set and miss; (b) for guests with the old atomics (no hash table of stores, e.g. 32-bit
+  Arm) the helper also cancels the reservations **other** cores hold on the address. The i386 backend skips that
+  on a hit. To keep aarch64 hosts exactly as they are, stores of such guests keep calling the helper when several
+  cores are registered (new flag in the TCG context, set from `atomic.c`). Loads are not affected.
+- **06:20** Tried and rejected (within noise, n=3): emitting the `dmb` after guest stores only with several cores
+  (W2 +0.3 %, PMU +0.1 %, Zedboard +0.4 %). Considered and rejected by reading: skipping the store-table
+  bookkeeping around stores for guests that never read the table (32-bit Arm) — mixed machines (Cortex-A53 +
+  Cortex-R5) need the stores of all cores recorded.
+- **06:40** **RISC-V: 1.25 million full TLB flushes in the first 3 virtual seconds of the HiFive Unleashed Linux
+  boot** (counted with a temporary build): 97 % from writes to `sstatus` that change SUM (Linux sets it before and
+  clears it after every access to user memory), 2.5 % from MPP changing on MRET while MPRV is clear. Two commits:
+  no flush for MPP while MPRV is clear; supervisor mode with SUM set gets the MMU mode of the reserved privilege
+  level 2, so both sets of entries coexist (flush kept while MPRV is set, as machine mode shares one TLB for both).
+  Quick run (n=3): HiFive 0.55 → 0.58 → 0.64. New Robot test `tests/unit-tests/riscv-sum.robot` (7 cases); it
+  passes on the unchanged build too and fails as expected for two deliberate errors (stale entries after clearing
+  SUM; no flush with MPRV).
+- **07:15** Building the per-step snapshots for the n=6 runs; determinism for the last step is running.
+
