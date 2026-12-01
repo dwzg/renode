@@ -85,7 +85,9 @@ Not reached / not measured:
     0.839 ± 0.028 vs 0.847 ± 0.005, HiFive 0.686 ± 0.062 vs 0.698 ± 0.054). The +11–20 % reported for it earlier
     were real on arm64 hosts without topic 8, but they are not what an x86-64 host should expect.
   - Topics 9, 10, 11, 13 and 14 are host-independent code, but measured on arm64 only.
-- **Linux arm64:** only in a VM on the same M1; see "Results".
+- **Linux arm64:** only in a VM on the same M1; see "Results" (all fourteen: HiFive 2.23×, Zedboard 1.88×,
+  Cortex-A53 boot 1.63×, MPU workload 1.43×, Cortex-A9 compute 1.47×; 6.0× and 4.2× for the last two as single
+  machines with the opt-in of topic 2).
 - Without any opt-in the BLE pair still gains only 1.04× on `master`.
 - **RISC-V `sfence.vma`/ASID flushes: not worth doing.** After topic 9 they are 1 % of the flushes of the HiFive
   boot, and `memset` from `tlb_flush` is 0.3 % of its samples.
@@ -439,6 +441,32 @@ On Linux arm64 topics 6 and 7 together give +60 % for the register-polling guest
 on macOS (+30 %): locks and thread-static accesses, which topic 7 removes from the bus path, each cost a
 `_dl_tlsdesc_dynamic` call there.
 
+All fourteen topics on H2 (n=6; tlib `cbc8e944`; "topics 1–10" is the build of the next table's "all" column; no
+option unless "inline"; raw data `perf-results/h2-master-final4.jsonl`):
+
+| Workload | `master` | topics 1–10 | all |
+|---|---|---|---|
+| W4 HiFive Unleashed Linux (3 s) | 0.252 ± 0.007 | 0.535 ± 0.017 (2.12×) | 0.562 ± 0.017 (**2.23×**) |
+| W4 Zedboard Linux (3 s) | 0.387 ± 0.024 | 0.645 ± 0.011 (1.67×) | 0.729 ± 0.009 (**1.88×**) |
+| W4 Zedboard Linux, seconds 4 to 8 | 1.249 ± 0.059 | 1.766 ± 0.074 (1.41×) | 1.994 ± 0.062 (**1.60×**) |
+| W3 Cortex-A53 SMP Linux boot (2 s) | 0.264 ± 0.007 | 0.412 ± 0.016 (1.56×) | 0.430 ± 0.009 (**1.63×**) |
+| W2 MPU, Zephyr-style | 1.473 ± 0.023 | 1.895 ± 0.030 (1.29×) | 2.104 ± 0.013 (1.43×) |
+| W2 MPU, FreeRTOS-MPU-style | 1.547 ± 0.018 | 1.956 ± 0.012 (1.26×) | 2.179 ± 0.020 (1.41×) |
+| W3 Cortex-A9, PMU off | 1.254 ± 0.018 | 1.581 ± 0.010 (1.26×) | 1.839 ± 0.015 (1.47×) |
+| W3 Cortex-A9, PMU on | 1.229 ± 0.013 | 1.570 ± 0.015 (1.28×) | 1.854 ± 0.012 (1.51×) |
+| W3 Cortex-A9, PMU on + overflow IRQs | 1.174 ± 0.038 | 1.400 ± 0.106 (1.19×) | 1.569 ± 0.016 (1.34×) |
+| W1b nRF52840 + STM32H753 hub, serial, 20 µs, inline | 0.152 ± 0.002 (no option) | 0.630 ± 0.028 (4.15×) | 0.669 ± 0.023 (**4.41×**) |
+| W2 Zephyr-style, one machine, inline | 1.467 ± 0.015 (no option) | 5.54 ± 1.06 (3.78×) ¹ | 8.815 ± 0.140 (**6.01×**) |
+| W3 Cortex-A9, PMU off, one machine, inline | 1.234 ± 0.023 (no option) | 3.711 ± 0.035 (3.01×) | 5.191 ± 0.124 (**4.21×**) |
+| W4 nRF52840 Zephyr shell (3 s) | 2.37 ± 0.17 | 3.41 ± 0.36 | 3.42 ± 0.27 (noise between the last two) |
+
+¹ One of six runs gave 3.37, the others 5.96 ± 0.05.
+
+In the VM the hand-offs between threads cost more than natively, so the code-generation topics gain less without
+an option (W2 +11 % for topics 11–13 instead of +25 %) **and topic 2 gains much more: with it a single Cortex-M
+machine runs at 6× the capacity of pristine `master`**. The emitter tests pass on this host (76 200 cases,
+229 500 TLB lookup checks).
+
 All ten topics on H2 (n=6; tlib `737a5785`; no option unless "inline"; raw data `perf-results/h2-master-final2.jsonl`):
 
 | Workload | `master` | topics 1–7 | all |
@@ -503,6 +531,8 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
 | aarch64 backend: save only R27, R28 and LR in the prologue | not measured | wrong: operand constraints (`"r"`) are not masked with the allocatable registers, so generated code can use R16, R17, R19, … |
 | Inline test of `exception_index` after every instruction with a store, calling `helper_try_exit_cpu_loop` only when needed (tlib branch `dev/inline-exit-check`, local) | W2 3.779 ± 0.023 → 3.761 ± 0.032; Zedboard 0.978 → 0.984; HiFive 0.745 ± 0.075 → 0.703 ± 0.051; Cortex-A53 0.554 → 0.532 (n=6) | within noise everywhere, although the helper is 0.9–1.6 % of the samples of the Linux boots |
 | aarch64 backend: `not`, `neg`, `andc`, `orc`, `eqv`, `ext*`, `rotl`/`rotr` as single instructions (tlib branch `dev/aarch64-optional-ops`, local) | W2 3.316 → 3.313; Cortex-A9 3.219 → 3.228 (medians); serial Linux boots, n=8: HiFive 0.608 ± 0.026 → 0.593 ± 0.015, Cortex-A53 0.503 ± 0.014 → 0.510 ± 0.016 | within noise: the expansions they replace are 2–3 cheap instructions and not frequent enough |
+| Looking up the next block from generated code instead of returning to the main loop for indirect and cross-page jumps (a helper with the checks of the inner loop of `cpu_exec` and the jump cache lookup, then the existing `jmp` operation; tlib branch `dev/goto-ptr3`, local) | before topic 14 (n=3): Cortex-A9 compute 3.370 → 3.577 (+6 %), others within noise. On top of topic 14 (n=3): Cortex-A9 3.368 ± 0.023 → 3.460 ± 0.172, with PMU 3.268 → 3.396 ± 0.130; W2 3.730 → 3.725; Zedboard 1.061 → 1.041 and 3.575 → 3.533; **Cortex-A53 boot 0.570 ± 0.018 → 0.527 ± 0.017**; HiFive 0.831 → 0.769 ± 0.051; hub inline 0.725 → 0.734 | a few percent for one compute workload, slower boots (six more TCG operations and a label at every such exit), nothing elsewhere. The round trips that mattered on Zedboard were jump cache misses after TLB flushes, which topic 14 removes at the source |
+| RISC-V: flush only one page for `sfence.vma` with an address | not built | after topic 9 the HiFive boot has ~7 000 flushes per hart in its first 3 s and fewer later; not a measurable share |
 | `MonitorCondition.Waiter`: spin for a bounded time (50 / 200 µs) before blocking (infrastructure branch `dev/spin`, local) | default mode: W2 3.757 → 5.616, Cortex-A9 3.368 → 5.039, BLE pair in parallel 12.8 → 25.3 / 30.4; hub −8 % / +8 %; Cortex-A53 SMP 0 / −5 %; HiFive within noise (n=3) | keeps a second core busy, and upstream switched to blocking on purpose (8a9ad433d). For one CPU, topic 2 gains more (6.200 / 5.410) without spinning. Kept as evidence for the regression report (decision 3) |
 
 ## Open hot spots and ideas (not done)
@@ -523,11 +553,12 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
   `exit_request`, `dirty_flag` and the instructions left. A single decrementing budget as in QEMU (one load,
   subtract, branch) would be cheaper, but changes tlib's instruction counting throughout (PMU, RISC-V cycle CSRs,
   the profiler and `cpu_restore_state` read these fields).
-- **Returning to the main loop** (`cpu_exec`: 6.8 % of all samples for Zedboard Linux, 7.0 % for the Cortex-A9
-  workload, ~2 % for the others, not counting the prologue and epilogue of the generated code): every indirect
-  jump, every direct jump to another page and every block that ends with a state change goes through the epilogue,
-  ~15 checks, `tb_find_fast` and the prologue. See the log (day 3, 16:27) for an experiment with a lookup helper
-  called from the generated code.
+- **Returning to the main loop** (`cpu_exec`: 6.8 % of all samples for Zedboard Linux before topic 14, 7.0 % for
+  the Cortex-A9 workload): every indirect jump, every direct jump to another page and every block that ends with a
+  state change goes through the epilogue, ~15 checks, `tb_find_fast` and the prologue. For Zedboard most of the
+  cost was the slow path of the lookup after TLB flushes (fixed by topic 14). A lookup helper called from the
+  generated code was tried and rejected (see above); what remains is the jump cache itself: 10–25 % of the lookups
+  miss in the Linux boots (4096 entries, cleared by every TLB flush).
 - **Local temporaries are written to the TCG frame at the end of every basic block, also when the frontend has
   freed them** (the liveness analysis treats local temporaries as live at block ends). The 32-bit Arm frontend
   creates a local temporary for every register it reads (`load_reg`). Emitting a `discard` when a local temporary
@@ -543,16 +574,19 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
   threads and the time source 5–9 % (`ThreadNative_SpinWait`, `wake_up_q`; every quantum in the default execution
   mode), `cpu_exec` 2–6 %, `helper_prepare_block_for_execution` 3 %, translation
   (`tcg_reg_alloc_op`, `tcg_gen_code`, `tcg_optimize`, `tcg_liveness_analysis`, cache flushing) ~8 %.
-- **aarch64 backend, what is still "mvp"**: the optional operations (`ext*`, `not`, `neg`, `andc`, `rot`,
-  `deposit`, `movcond`, `bswap`, `div`) are disabled, so TCG expands them into several instructions or a helper
-  call; helper calls load the address with 3 instructions instead of a direct `BL` where it would reach;
-  `exit_tb` loads the address of the epilogue instead of branching to it. Each is small; the generated code is no
-  longer where most of the time goes.
+- **aarch64 backend, what is still "mvp"** after topics 8 and 12: `deposit`, `movcond`, `bswap` and `div` are
+  disabled (TCG expands them or calls a helper); `not`, `neg`, `andc`, `ext*` and `rot*` were implemented and made no
+  measurable difference (rejected), so I would not expect the rest to either.
 - **`save_globals` writes back and evicts every global at every guest memory access** (`TCG_OPF_CALL_CLOBBER`), on
   the fast path too, on all hosts. Guest registers are therefore reloaded after every load and store. Newer QEMU
   avoids this with out-of-line slow paths; a large change.
-- **RISC-V:** `sfence.vma` and `satp` writes still flush everything (no ASIDs, "TODO: handle ASID specific
-  fences"); 1 % of the flushes of the HiFive boot after topic 9. MXR changes still flush.
+- **RISC-V:** `sfence.vma` (with or without an address or ASID) and `satp` writes still flush everything. After
+  topic 9 that is ~7 000 flushes per hart in the first 3 s of the HiFive boot and fewer later: not a measurable
+  share. MXR changes still flush (none in that boot).
+- **Hand-offs between a CPU thread and the time source in the default mode**: about 40 % of the capacity of a
+  machine with one CPU (W2 3.76 against 6.20 with topic 2, n=3). Not changed: topic 2 is the fix and is opt-in
+  (decision 13); spinning instead of blocking is the other lever and not something I would propose (see "Tried and
+  rejected").
 - **Multi-core guests with the old atomics** (32-bit Arm, ...): every store takes a global mutex twice in the
   helper (`acquire_global_memory_lock`/`release_global_memory_lock` around `register_address_access`), and the
   hash table of stores is maintained around every store although such guests never read it (mixed machines need
@@ -1122,3 +1156,16 @@ Times are local (CET).
   its suite alone: harness race); builds alone on `master` and for an x86-64 target without warnings. Pushed: tlib
   `topic/arm-domain-access-tlb` (`38fc1034`), renode `topic/arm-domain-access-test` (`54ef7e8b`), `topic/integration`
   (tlib `cbc8e944`, infrastructure `9b77cec54`, renode `a5b1e348`).
+- **19:43** Lookup of the next block from generated code, again on top of topic 14 (n=3, `dev/goto-ptr3`, with
+  ordinary Cortex-M returns handled in the helper): no longer worth anything outside the Cortex-A9 compute loop
+  (+3–4 %) and slower for the Cortex-A53 boot (−8 %). **Rejected**; numbers under "Tried and rejected". RISC-V
+  `sfence.vma`: counted ~7 000 flushes per hart in the first 3 s of the HiFive boot and fewer afterwards: left alone.
+  Started the three-way run on H2 (VM build of tlib `cbc8e944`).
+- **20:34** H2 (Linux arm64 VM), all fourteen topics, n=6 (`perf-results/h2-master-final4.jsonl`, table in
+  "Results"): HiFive 2.23×, Zedboard 1.88× (first 3 s) and 1.60× (seconds 4–8), Cortex-A53 boot 1.63×, W2 1.43×,
+  Cortex-A9 compute 1.47×, hub with inline execution 4.41× over pristine `master`; single machines with inline
+  execution 6.0× (W2) and 4.2× (Cortex-A9). Emitter tests pass there.
+  **State: done for this round.** New since this morning: topics 11–14 (pushed, with proposals and tests);
+  rejected with numbers: inline block header, inline exception check, optional aarch64 operations, lookup of the
+  next block from generated code, spinning hand-offs, RISC-V `sfence.vma`. Open: x86-64 (decision 12), topic 2 as
+  the default for one CPU (decision 13), and the items under "Open hot spots".
