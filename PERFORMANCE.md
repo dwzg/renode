@@ -355,6 +355,25 @@ On Linux arm64 topics 6 and 7 together give +60 % for the register-polling guest
 on macOS (+30 %): locks and thread-static accesses, which topic 7 removes from the bus path, each cost a
 `_dl_tlsdesc_dynamic` call there.
 
+All ten topics on H2 (n=6; tlib `737a5785`; no option unless "inline"; raw data `perf-results/h2-master-final2.jsonl`):
+
+| Workload | `master` | topics 1–7 | all |
+|---|---|---|---|
+| W4 HiFive Unleashed Linux (3 s) | 0.250 ± 0.008 | 0.284 ± 0.017 (1.14×) | 0.531 ± 0.018 (**2.12×**) |
+| W4 Zedboard Linux (3 s) | 0.389 ± 0.020 | 0.476 ± 0.007 (1.22×) | 0.653 ± 0.019 (**1.68×**) |
+| W3 Cortex-A53 SMP Linux boot (2 s) | 0.267 ± 0.007 | 0.305 ± 0.009 (1.14×) | 0.406 ± 0.007 (**1.52×**) |
+| W2 MPU, Zephyr-style | 1.486 ± 0.017 | 1.684 ± 0.010 (1.13×) | 1.895 ± 0.013 (1.28×) |
+| W2 MPU, FreeRTOS-MPU-style | 1.552 ± 0.018 | 1.746 ± 0.012 (1.13×) | 1.973 ± 0.012 (1.27×) |
+| W3 Cortex-A9, PMU off | 1.256 ± 0.024 | 1.432 ± 0.023 (1.14×) | 1.659 ± 0.111 (1.32×) |
+| W3 Cortex-A9, PMU on | 1.241 ± 0.009 | 1.419 ± 0.044 (1.14×) | 1.572 ± 0.021 (1.27×) |
+| W3 Cortex-A9, PMU on + overflow IRQs | 1.196 ± 0.004 | 1.274 ± 0.021 (1.07×) | 1.422 ± 0.083 (1.19×) |
+| W1b nRF52840 + STM32H753 hub, serial, 20 µs, inline | 0.153 ± 0.002 (no option) | 0.530 ± 0.020 (3.47×) | 0.631 ± 0.014 (**4.13×**) |
+| W4 nRF52840 Zephyr shell (3 s) | 2.30 ± 0.17 | 3.43 ± 0.67 | 3.09 ± 0.21 (noise between the last two) |
+
+The gains of topics 8–10 are smaller in the VM than natively (e.g. Zedboard +37 % instead of +51 % over topics
+1–7): thread hand-offs, which they don't touch, weigh more here. The emitter tests of topic 8
+(`tools/perf/aarch64_backend_test`) pass on this host too.
+
 Earlier v1.17.0 numbers on H2 are in the log (they used the short warm-up).
 
 ### x86-64
@@ -773,4 +792,9 @@ Times are local (CET).
 - **10:40** Pushed: tlib `topic/aarch64-host-codegen`, `topic/riscv-sum-tlb`, `topic/tcg-save-globals`; renode
   `topic/riscv-sum-test`; `topic/integration` in all three forks (tlib `737a5785`, infrastructure `58173570c`,
   renode `81ba8ab2`).
+- **12:00** H2 (Linux arm64 VM), final stack, n=6, see "Results": HiFive 2.12×, Zedboard 1.68×, Cortex-A53 boot
+  1.52×, hub with inline execution 4.13× over pristine `master`. Emitter tests pass there (gcc, ELF).
+  **State: done for this round.** Open: x86-64 (nothing measured; topic 8 does not apply there, topic 6 is worth
+  much less than first reported); the cost of the store gate for multi-core 32-bit Arm guests (no workload);
+  `helper_prepare_block_for_execution`; hand-offs between CPU threads and the time source in the default mode.
 
