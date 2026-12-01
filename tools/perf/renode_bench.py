@@ -155,6 +155,8 @@ def run_once(build, args, env_extra, post_extra=()):
     env = dict(os.environ)
     env.update(env_extra)
     cmdline = args.wrap.split() + [os.path.join(build, "renode"), "--disable-gui", "--plain", "-P", str(port)]
+    # extra Renode options, e.g. "--config FILE" to change the translation cache size
+    cmdline += os.environ.get("RENODE_BENCH_EXTRA_ARGS", "").split()
     proc = subprocess.Popen(cmdline, cwd=build, stdout=log, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, env=env)
     mon = None
