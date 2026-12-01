@@ -1,0 +1,8 @@
+{"virtual": 2.0, "wall": 1.2022836389951408, "capacity": 1.6635009702632104, "build": "release", "rep": 0, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:13"}
+{"virtual": 2.0, "wall": 1.1148937840480357, "capacity": 1.7938928610205875, "build": "src", "rep": 0, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:17"}
+{"virtual": 2.0, "wall": 0.6814183429814875, "capacity": 2.9350545382285596, "build": "src", "rep": 1, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:20"}
+{"virtual": 2.0, "wall": 1.293695431901142, "capacity": 1.5459589256343842, "build": "release", "rep": 1, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:24"}
+{"virtual": 2.0, "wall": 1.3373961721081287, "capacity": 1.495443191561864, "build": "release", "rep": 2, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:28"}
+{"virtual": 2.0, "wall": 0.671600345056504, "capacity": 2.9779615432325803, "build": "src", "rep": 2, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:32"}
+{"virtual": 2.0, "wall": 0.8277305860538036, "capacity": 2.416245133014811, "build": "src", "rep": 3, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:36"}
+{"virtual": 2.0, "wall": 1.2615614051464945, "capacity": 1.5853370211240385, "build": "release", "rep": 3, "workload": "w1_ble_pair.resc", "mode": "runfor", "label": "step1 release-vs-src", "time": "2026-11-30T17:35:40"}

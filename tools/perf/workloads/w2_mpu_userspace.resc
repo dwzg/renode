@@ -1,0 +1,7 @@
+# W2: MPU-heavy Cortex-M. Zephyr ztest 'userspace' (CONFIG_USERSPACE, ARMv7-M MPU reprogrammed when switching
+# between user and kernel threads) on the STM32F4 Discovery (Cortex-M4, PMSAv7), as in tests/unit-tests/mpu.robot.
+# The test prints "PROJECT EXECUTION SUCCESSFUL" on usart2 when done.
+using sysbus
+mach create "stm32f4"
+machine LoadPlatformDescription @platforms/boards/stm32f4_discovery-kit.repl
+sysbus LoadELF @https://dl.antmicro.com/projects/renode/stm32f4_disco--zephyr-userspace.elf-s_1287304-684a0dad9e1b5ca94fe5cf224a13067113dbdfa3

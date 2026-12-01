@@ -1,0 +1,8 @@
+# W2: MPU-heavy Cortex-M, synthetic (source: src/mpu_ctxswitch). STM32F4 Discovery (Cortex-M4, PMSAv7).
+# Two tasks with four private MPU regions each; every context switch reprograms the regions
+# (mode 0: Zephyr-style with MPU disable/enable, mode 1: FreeRTOS-MPU-style RBAR/RASR pairs).
+using sysbus
+mach create "stm32f4"
+machine LoadPlatformDescription @platforms/boards/stm32f4_discovery-kit.repl
+sysbus LoadELF $ORIGIN/src/mpu_ctxswitch/mpu_ctxswitch-mode1.elf
+cpu VectorTableOffset 0x08000000
