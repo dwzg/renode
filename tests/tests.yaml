@@ -245,6 +245,7 @@
 - tests/platforms/Icicle-Kit.robot
 - tests/unit-tests/arm-dsp-examples-cortex-m4.robot
 - tests/unit-tests/arm-ge-flag.robot
+- tests/unit-tests/arm-arithmetic-flags.robot
 - tests/unit-tests/pause-without-sleep.robot
 - tests/unit-tests/riscv-amo-instructions.robot
 - tests/unit-tests/riscv-interrupt-mode.robot
