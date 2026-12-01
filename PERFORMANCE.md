@@ -19,6 +19,18 @@ steady state, mean ± sd, n=6 (full tables in "Results").
 | 6 | No address translation when marking TBs dirty (tlib `topic/mark-tbs-dirty-walk`, 1 commit) | unchanged, no option | **Zedboard Linux +20 %, Cortex-A53 Linux boot +14 %, HiFive Unleashed Linux +11 %**, STM32H753 polling a UART +17 %, MPU workload +3 % |
 | 7 | Cheaper peripheral accesses: no allocations, no locked-range lookup when nothing is locked (infrastructure `topic/bus-access-allocations`, 5 commits) | unchanged, no option | register-polling guest (STM32H753 UART) **+30 %**; allocations 1698 → 122 MB per virtual second; MPU workload +1.5 % |
 
+Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
+
+- `dwzg/renode-infrastructure`: `topic/time-sync-round-overhead` → `topic/serial-execution-on-time-source-thread` →
+  `topic/idle-quantum` (stacked), `topic/bus-access-allocations`.
+- `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
+  `topic/mark-tbs-dirty-walk`.
+- `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/perf-benchmarks` (this
+  file, the proposals, tools and raw results on `master`), `perf/benchmarks` (the same on v1.17.0, with history).
+- Everything combined, not for upstream: `topic/integration` in all three forks;
+  `git clone --recursive -b topic/integration https://github.com/dwzg/renode` builds the measured stack.
+- The first versions on v1.17.0 are the `perf/*` branches of the infrastructure and tlib forks.
+
 Targets:
 
 - **Multi-machine, serial, 20 µs: ≥ 2× — reached** for both W1 workloads, with the opt-in of topic 2: BLE pair
@@ -34,7 +46,8 @@ Targets:
 
 Not reached / not measured:
 
-- **x86-64: not measured** (no host). **Linux arm64:** only in a VM on the same M1; see "Results".
+- **x86-64: not measured** (no host). **Linux arm64:** only in a VM on the same M1 (all topics measured there too);
+  see "Results".
 - The Linux boot workloads gain 11–20 % (topic 6), far from 2×; they remain bound by translation and the MMU.
 - The reported 20 % in `helper_prepare_block_for_execution` is untouched.
 
@@ -225,6 +238,21 @@ not handing over between threads is larger.
 | W4 nRF52840 Zephyr shell (3 s) | 2.37 ± 0.21 | 5.25 ± 1.75 (2.2×) | 18.4 ± 2.0 (7.8×) | 36.7 ± 0.9 (15.5×) |
 | W4 Zedboard Linux (3 s) | 0.410 ± 0.005 | 0.371 ± 0.021; repeated with n=8: 0.400 ± 0.007 → 0.412 ± 0.009 (noise) | 0.490 ± 0.012 (1.19×) | 0.494 ± 0.016 |
 | W4 HiFive Unleashed Linux (3 s) | 0.252 ± 0.010 | 0.262 ± 0.008 | 0.255 ± 0.007 | 0.262 ± 0.006 |
+
+Topics 6 and 7 on H2 (n=6; "1–5" and "1–7" = topics applied, no option unless "inline"):
+
+| Workload | `master` | 1–5 | 1–7 | 1–5 inline | 1–7 inline |
+|---|---|---|---|---|---|
+| W1b nRF52840 + STM32H753 hub, 20 µs | 0.155 ± 0.004 | 0.158 ± 0.003 | 0.193 ± 0.002 (1.25×) | 0.334 ± 0.014 (2.16×) | 0.533 ± 0.009 (**3.45×**) |
+| W4 Zedboard Linux (3 s) | 0.397 ± 0.026 | 0.400 ± 0.030 | 0.468 ± 0.027 (1.18×) | – | – |
+| W4 HiFive Unleashed Linux (3 s) | 0.258 ± 0.006 | 0.260 ± 0.007 | 0.300 ± 0.008 (1.16×) | – | – |
+| W2 MPU, Zephyr-style | 1.50 ± 0.02 | 1.66 ± 0.01 | 1.72 ± 0.01 (1.14×) | – | – |
+| W2 MPU, FreeRTOS-MPU-style | 1.59 ± 0.01 | 1.73 ± 0.01 | 1.78 ± 0.01 (1.12×) | – | – |
+| W4 nRF52840 Zephyr shell (3 s) | 2.59 ± 0.39 | 4.61 ± 1.27 | 4.12 ± 0.97 (noise between the two) | – | – |
+
+On Linux arm64 topics 6 and 7 together give +60 % for the register-polling guest (0.334 → 0.533 inline), more than
+on macOS (+30 %): locks and thread-static accesses, which topic 7 removes from the bus path, each cost a
+`_dl_tlsdesc_dynamic` call there.
 
 Earlier v1.17.0 numbers on H2 are in the log (they used the short warm-up).
 
@@ -535,3 +563,10 @@ Times are local (CET).
   4 failed with `[Errno 49] Can't assign requested address` (the host ran out of local ports: I had the
   determinism checks running at the same time — my mistake, not the code); the two affected suites pass alone
   (35/35). Remaining failure: `Zedboard.Should Ping Over Vmnet Helper` (needs a host helper; fails on pristine too).
+- **09:40** H2 (Linux arm64 VM), final stack, see "Results": hub 0.155 → 0.533 with inline execution (3.45×),
+  0.193 with no option (1.25×); Zedboard Linux 1.18×, HiFive Unleashed 1.16×, W2 1.12–1.14×.
+  Pushed: tlib `topic/mark-tbs-dirty-walk`, infrastructure `topic/bus-access-allocations`, renode
+  `topic/time-source-thread-tests`, `topic/perf-benchmarks`; `topic/integration` in all three forks.
+  **State: plan done as far as it can be on this hardware.** Open: x86-64 numbers; the Linux boots are at
+  1.14–1.27×, not 2×; `helper_prepare_block_for_execution` untouched; register framework and the remaining locks on
+  the bus path (see "Open hot spots").
