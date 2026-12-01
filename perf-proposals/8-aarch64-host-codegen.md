@@ -22,8 +22,10 @@ This only affects **arm64 hosts** (Apple Silicon, arm64 Linux). Nothing changes 
   in a register of its own first.
 - `tcg_out_qemu_ld`/`tcg_out_qemu_st` always call `__ld*_mmu`/`__st*_mmu`. There is no TLB lookup in the generated
   code, unlike in the i386 backend, so every guest load and store is a call of a C function, also when the address
-  is in the TLB and backed by RAM. In profiles of Linux guests on an arm64 host `__ldl_mmu`, `__stl_mmu` and what
-  the store helper calls (`helper_mark_tbs_as_dirty`, the global memory lock) are 15–20 % of all samples.
+  is in the TLB and backed by RAM. In profiles of Linux guests on an arm64 host the load and store helpers and
+  what the store helper calls (`helper_mark_tbs_as_dirty`, the global memory lock) are 18 % of all samples for
+  Zedboard and 7–8 % for HiFive Unleashed and a 4 × Cortex-A53 platform, not counting the generated instructions
+  that set up each call.
 
 ## PR description
 
@@ -100,8 +102,8 @@ is emitted with.
   add/sub/cmp (all conditions), logic (every encodable bitmask and others), loads and stores (all sizes, offsets
   on both sides of every encoding limit); 230 000 checks for the TLB lookup (hit, other page, each flag bit, invalid
   entry, every alignment, page end, three table offsets, 32- and 64-bit guests, little and big endian, TLB off,
-  stores forced to the helper). Six deliberate encoding errors are all detected. It found the `TLB_ONE_SHOT`
-  collision in my first version.
+  stores forced to the helper). Five deliberate encoding errors are all detected (three as wrong results, two as
+  illegal instructions). It found the `TLB_ONE_SHOT` collision in my first version.
 - Guest-visible results bit-identical to the build without the PR (UART output, executed instructions and PC of
   every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for 14 configurations: BLE pair at 20 µs and 100 µs,
   single nRF52840s, nRF52840 + STM32H753, Cortex-M MPU and Cortex-A9 PMU workloads, Cortex-A53 SMP Linux, Zedboard

@@ -48,7 +48,7 @@ Two commits:
    states of SUM, so the flush is kept while MPRV is set. Nothing changes for privileged architectures before 1.10
    (they still flush).
 
-MXR is left alone (Linux doesn't toggle it on hot paths).
+MXR is left alone: it did not change once in the count above.
 
 **Results** (upstream `master` with proposals 1–8 applied, Apple M1, macOS, capacity = virtual/wall, mean ± sd,
 n=6):
@@ -77,3 +77,6 @@ one I have (five harts in parallel execution); against pristine `master`, with a
   ARMv8A-Linux, ARMv8R, ARMv8R-PMSA, HiFive_Unleashed, STM32H7 and nucleo_h753zi platform suites) on the build with
   all proposals: 1187 passed, 1 skipped, 1 failed (`Zedboard.Should Ping Over Vmnet Helper`, which needs a host
   helper and fails without the changes as well).
+- The RISC-V suites outside of that selection: `riscv-isa-tests-1..3`, `riscv-arch-tests-1..6`, and the platform
+  suites `SiFive-FU540` (Linux), `Icicle-Kit` (Linux on four harts), `BeagleV-StarLight` (two Linux machines),
+  `BeagleV-Fire` and `Fomu` (RV32 Linux): 31 of 31 pass.

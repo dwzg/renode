@@ -713,7 +713,8 @@ Times are local (CET).
   Test for the emitters: `tools/perf/aarch64_backend_test` extracts the functions from `tcg-target.c`, calls them
   and **executes what they emit** (76 200 cases for the arithmetic and load/store forms; 230 000 checks for the TLB
   lookup: hits, misses, flag bits, alignment, three table offsets, 32/64-bit and little/big-endian guests).
-  Mutation checks: six deliberate encoding errors are all caught.
+  Mutation checks: five deliberate encoding errors are all caught (a sixth mutation only disabled an optimisation
+  and rightly changed nothing but the instruction count).
 - **05:40** The TLB test found an error in my first version, which the i386 backend has too: the comparison keeps
   the low bits of the address to reject unaligned accesses, but bit 2 of a TLB entry is the `TLB_ONE_SHOT` flag, so
   a 64-bit access at an address ≡ 4 (mod 8) matches an entry with that flag set and skips the helper (and with it
