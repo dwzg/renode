@@ -5,19 +5,20 @@ Baseline: tag `v1.17.0` (renode `ab721d88`, renode-infrastructure `066a7f13c`, t
 
 ## Summary
 
-Thirteen topics, each a branch on upstream `master` in the `dwzg` forks, each with issue and PR text in
+Fourteen topics, each a branch on upstream `master` in the `dwzg` forks, each with issue and PR text in
 [`perf-proposals/`](perf-proposals). Nothing was opened upstream. Numbers: upstream `master`, Apple M1, native macOS,
 steady state, mean ± sd, n=6 (full tables in "Results").
 
-**All thirteen together, no option enabled, against pristine `master` (H1, n=6):** HiFive Unleashed Linux
-0.291 → 0.728 (**2.51×**), Zedboard Linux 0.445 → 0.999 (**2.25×**), Cortex-A53 SMP Linux boot 0.309 → 0.553
+**All fourteen together, no option enabled, against pristine `master` (H1, n=6):** HiFive Unleashed Linux
+0.291 → 0.728 (**2.51×**), Zedboard Linux 0.445 → 1.074 (**2.42×**), Cortex-A53 SMP Linux boot 0.309 → 0.553
 (**1.79×**), MPU-heavy Cortex-M 2.08 → 3.80 (**1.83×**), Cortex-A9 compute 1.97 → 3.41 (**1.73×**), nRF52840 +
 STM32H753 hub 0.263 → 0.407 (1.55×; **2.70×** with the opt-in of topic 2). A good part of this comes from topics 8
 and 12 and **applies to arm64 hosts only** (Apple Silicon, arm64 Linux); see the notes on x86-64 below.
 
 **One machine with one CPU:** with the opt-in of topic 2 alone (`emulation
 SetGlobalSerialExecutionOnTimeSourceThread true`) the same workloads reach **3.02×** (Cortex-M, 2.08 → 6.27),
-**2.76×** (Cortex-A9, 1.96 → 5.41) and **2.64×** (Zedboard Linux, 0.445 → 1.175) of pristine `master`: in the default
+**2.76×** (Cortex-A9, 1.96 → 5.41) and **2.64×** (Zedboard Linux, 0.445 → 1.175, before topic 14) of pristine
+`master`: in the default
 mode the hand-off between the CPU thread and the time source costs such a machine about 40 % of its capacity.
 
 | # | Topic (repo, branch) | Default behaviour | Effect |
@@ -34,6 +35,7 @@ mode the hand-off between the CPU thread and the time source costs such a machin
 | 10 | `save_globals` without a call per global (tlib `topic/tcg-save-globals`, 1 commit) | unchanged, no option; host-independent | while code is translated: Cortex-A53 boot +12 %, Zedboard Linux +4–5 %; nothing at steady state |
 | 11 | Leaner block preparation helper (tlib `topic/block-preparation-helper`, 1 commit) | unchanged, no option; host-independent | on top of 1–10: **Cortex-A9 compute +17–19 %**, MPU workload +8 %, Zedboard Linux +7 %; other boots within noise |
 | 12 | aarch64 host backend, part 2: TCG frame on the stack, direct branch in `exit_tb`, direct `BL` to helpers (tlib `topic/aarch64-host-codegen-2`, 3 commits on top of topic 8) | unchanged, no option; **arm64 hosts only** | on top of 1–11: Zedboard Linux +7 %, Cortex-A9 compute +4 %, MPU workload +2 %; other boots within noise |
+| 14 | Arm guests: no TLB flush when the domain access control register alternates between two values (tlib `topic/arm-domain-access-tlb`, 1 commit; test in renode `topic/arm-domain-access-test`) | unchanged, no option; host-independent | on top of 1–13: **Zedboard Linux +16 % once user space runs** (seconds 4–8: 3.04 → 3.53; +24 % with the opt-in of topic 2), +8 % in its first 3 s. Linux toggles the register on every kernel entry/exit and user access: 94 000 TLB flushes per virtual second before |
 | 13 | Arm guests: flags of ADD/SUB/CMP/CMN computed inline instead of in a helper (tlib `topic/arm-inline-add-sub-flags`, 1 commit; test in renode `topic/arm-arithmetic-flags-test`) | unchanged, no option; host-independent | on top of 1–12: **MPU workload (Thumb) +14 %**, Cortex-A9 compute +5 %; Zedboard Linux boot unchanged |
 
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
@@ -43,9 +45,10 @@ Where things are (all based on upstream `master`: renode 71b928b3, infrastructur
 - `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
   `topic/mark-tbs-dirty-walk`, `topic/aarch64-host-codegen` → `topic/aarch64-host-codegen-2` (stacked),
   `topic/riscv-sum-tlb`, `topic/tcg-save-globals`, `topic/block-preparation-helper`,
-  `topic/arm-inline-add-sub-flags`.
+  `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`.
 - `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/riscv-sum-test` (Robot
-  test for topic 9), `topic/arm-arithmetic-flags-test` (Robot test for topic 13), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
+  test for topic 9), `topic/arm-arithmetic-flags-test` (Robot test for topic 13), `topic/arm-domain-access-test` (Robot test for topic
+  14), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
   `perf/benchmarks` (the same on v1.17.0, with history).
 - Everything combined, not for upstream: `topic/integration` in all three forks;
   `git clone --recursive -b topic/integration https://github.com/dwzg/renode` builds the measured stack.
@@ -58,12 +61,14 @@ Targets:
   before topic 8). Without any option: BLE pair 1.04× (`master`) to 1.21× (1.17.0), hub 1.48× — not reached.
 - **MPU-heavy Cortex-M: done** (no flush on region-number writes or unchanged values; only affected pages flushed);
   1.83× in total with the cheaper block header and flag arithmetic of topics 11–13.
-- **Cortex-A boot: 1.79× (Cortex-A53 SMP) and 2.25× (Zedboard) on arm64 hosts**, from topics 6, 8, 10, 11 and 12.
+- **Cortex-A boot: 1.79× (Cortex-A53 SMP) and 2.42× (Zedboard) on arm64 hosts**, from topics 6, 8, 10, 11, 12 and
+  14 (the last one is host-independent and grows with the share of user space: +16 % after the kernel has started).
   PMU counting is cheaper and no longer runs when the PMU is off. **Block preparation is cheaper** (topic 11: a
   leaner helper; generating it inline was faster at steady state but made boots slower, and was rejected).
 - **Anything else the profiles reveal:** the aarch64 host backend (topics 8 and 12), RISC-V TLB flushes (topic 9,
-  HiFive Unleashed Linux **2.51×** in total), `save_globals` (topic 10), peripheral accesses (topic 7), the Arm flag
-  helpers (topic 13).
+  HiFive Unleashed Linux **2.51×** in total) and their Arm counterpart, flushes on every write to the domain access
+  control register (topic 14), `save_globals` (topic 10), peripheral accesses (topic 7), the Arm flag helpers
+  (topic 13).
 - **Semantics:** all kept changes are bit-identical to the unchanged code on every workload (UART output, executed
   instructions and PC per CPU, RAM hash; fixed seed), including both options.
 
@@ -79,7 +84,7 @@ Not reached / not measured:
     workload** (0.675 ± 0.018 → 0.704 ± 0.006, n=6) **and nothing measurable on the Linux boots** (Zedboard
     0.839 ± 0.028 vs 0.847 ± 0.005, HiFive 0.686 ± 0.062 vs 0.698 ± 0.054). The +11–20 % reported for it earlier
     were real on arm64 hosts without topic 8, but they are not what an x86-64 host should expect.
-  - Topics 9, 10, 11 and 13 are host-independent code, but measured on arm64 only.
+  - Topics 9, 10, 11, 13 and 14 are host-independent code, but measured on arm64 only.
 - **Linux arm64:** only in a VM on the same M1; see "Results".
 - Without any opt-in the BLE pair still gains only 1.04× on `master`.
 - **RISC-V `sfence.vma`/ASID flushes: not worth doing.** After topic 9 they are 1 % of the flushes of the HiFive
@@ -133,7 +138,7 @@ Needs your decision:
 11. **Topic 9, first commit (MPP):** correct by my reading of the specification and of `get_physical_address` /
     `pmp.c`, but its gain alone is within noise (it removes 2.5 % of the flushes). It is separate from the SUM
     commit so that upstream can take or drop it.
-12. **x86-64.** Half of the new gain (topics 11 and 13) is host-independent code that I could only measure on
+12. **x86-64.** Most of the new gain (topics 11, 13 and 14) is host-independent code that I could only measure on
     arm64. An x86-64 Linux machine in OrbStack would let me at least run the tests and the bit-identity checks
     there (timings under Rosetta would only be indicative), but it needs Rosetta, which is not installed on this
     Mac (`softwareupdate --install-rosetta`, a system change with a licence prompt). Install it, or point me at a
@@ -271,6 +276,21 @@ time either way). Results are bit-identical to pristine `master` in both cases.
 `master` regressed against 1.17.0 for W1a on this host (0.92 vs 3.80): `MonitorCondition` waiters now block
 (`Monitor.Wait`) after a short spin instead of spinning with `SemaphoreSlim` (8a9ad433d, "Block instead of yielding on
 a loaded host"), so every hand-off is a kernel wake-up.
+
+### Topic 14 on top of the thirteen (H1, n=6)
+
+Raw data: `perf-results/h1-master-topic14.jsonl`. "before" is the "all" column of the next table (tlib `292abc36`),
+"after" adds topic 14 (tlib `topic/integration` `cbc8e944`).
+
+| Workload | before | after | |
+|---|---|---|---|
+| Zedboard Linux, first 3 s | 0.999 ± 0.030 | 1.074 ± 0.023 | 1.08× (**2.42×** of pristine `master`, 0.445) |
+| Zedboard Linux, seconds 4 to 8 | 3.038 ± 0.020 | 3.528 ± 0.056 | **1.16×** |
+| the same, inline (topic 2) | 3.719 ± 0.027 | 4.597 ± 0.138 | **1.24×** |
+| W3 Cortex-A9, PMU off | 3.382 ± 0.012 | 3.392 ± 0.012 | no change |
+| W2 MPU, Zephyr-style | 3.791 ± 0.020 | 3.794 ± 0.017 | no change |
+
+The other workloads are not 32-bit Arm A-profile guests with domains and are not affected.
 
 ### All thirteen topics (H1, upstream `master`, n=6)
 
@@ -446,7 +466,9 @@ Not measured: no x86-64 host was available.
 
 ### Testing of proposals 11–13
 
-All on the build with every proposal applied (tlib `topic/integration` `292abc36`), H1:
+(Proposal 14 was verified the same way afterwards, on tlib `topic/integration` `cbc8e944`; see its text.)
+
+All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc36`), H1:
 
 - **Guest-visible results bit-identical** to the build with proposals 1–10 (UART output, executed instructions and
   PC of every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for the 14 configurations listed in
@@ -1073,3 +1095,30 @@ Times are local (CET).
 - **18:33** Pushed: tlib `topic/block-preparation-helper` (`e180b56b`), `topic/aarch64-host-codegen-2` (`6721fd94`),
   `topic/arm-inline-add-sub-flags` (`9b65fd5f`); renode `topic/arm-arithmetic-flags-test` (`5667c4c5`);
   `topic/integration` in all three forks (tlib `292abc36`, infrastructure `6c57e39e7`, renode `ad1e5b10`).
+- **19:00** (since 18:30) Two more experiments on the main-loop hot spot.
+  **Lookup of the next block from generated code** (`dev/goto-ptr2`): built, Zedboard boot bit-identical. n=3:
+  Cortex-A9 compute 3.370 ± 0.010 → 3.577 ± 0.007 (+6 %), with the PMU on 3.269 → 3.492 (+7 %); W2 3.736 → 3.724
+  (Cortex-M: every function return set `can_do_exception_return` and went to the main loop; handled in a second
+  version); Zedboard 0.991 ± 0.032 → 0.989 ± 0.036, HiFive and Cortex-A53 within noise. Counters in the helper
+  explain the Zedboard result: of 26 million lookups in the first 3 s, 18.8 million find the next block, **6.7
+  million miss the jump cache**, 0.4 million see a pending interrupt request.
+  **Why they miss: the TLB is flushed 74 801 times in those 3 s, and 74 194 of the flushes are writes to the domain
+  access control register** (DACR, `set_c3`), which `tlb_flush` follows unconditionally; the jump cache is cleared
+  with the TLB. Linux toggles the user domain in the DACR on every kernel entry and exit and around every access to
+  user memory (software PAN) — the Arm counterpart of RISC-V `SUM` (topic 9). Over the first 8 s it is 543 975
+  flushes, 99.9 % from the DACR, about 94 000 per virtual second once user space runs.
+  Upper bound, with the flush simply removed (incorrect, guest still boots): Zedboard first 3 s 0.983 ± 0.039 →
+  1.057 ± 0.049, **seconds 4–8: 3.046 ± 0.015 → 3.541 ± 0.047 (+16 %)**.
+  **Implemented properly as topic 14** (`topic/arm-domain-access-tlb`): two sets of TLB entries (MMU modes), one per
+  DACR value, switched instead of flushed; a third value takes over the unused set. n=3: 1.049 ± 0.045 and
+  **3.527 ± 0.019**, i.e. the upper bound. Zedboard boot bit-identical. New `arm-domain-access-control.robot` (4
+  cases) passes with it and on pristine `master`, fails on the upper-bound build (4 of 4) and on a build that
+  switches sets without checking the value of the other one (the case with three values).
+- **19:34** Topic 14, n=6 (`perf-results/h1-master-topic14.jsonl`): Zedboard Linux first 3 s 0.999 ± 0.030 →
+  1.074 ± 0.023, seconds 4–8 3.038 ± 0.020 → **3.528 ± 0.056** (+16 %), the same with inline execution 3.719 ± 0.027
+  → 4.597 ± 0.138 (+24 %); Cortex-A9 compute and W2 unchanged. Verification of tlib `topic/integration` `cbc8e944`:
+  all 14 configurations bit-identical to the build without topic 14 (default and 128 MiB cache); Robot 1196 tests:
+  1194 pass, 1 skipped, 1 failed (vmnet helper); RISC-V and multi-core suites 82 of 82 (one after a second run of
+  its suite alone: harness race); builds alone on `master` and for an x86-64 target without warnings. Pushed: tlib
+  `topic/arm-domain-access-tlb` (`38fc1034`), renode `topic/arm-domain-access-test` (`54ef7e8b`), `topic/integration`
+  (tlib `cbc8e944`, infrastructure `9b77cec54`, renode `a5b1e348`).
