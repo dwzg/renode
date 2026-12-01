@@ -73,9 +73,11 @@ Targets:
 
 Not reached / not measured:
 
-- **x86-64: not measured** (no host; an x86-64 Linux machine under Rosetta would at least allow checking
-  correctness, but Rosetta is not installed on this Mac — see decision 12), and what was measured here will not
-  carry over one to one:
+- **x86-64: checked for correctness, not measured on real hardware.** With Rosetta installed (2026-12-01) an
+  x86-64 Linux machine in OrbStack builds and runs both pristine `master` and the full stack: all 14
+  configurations are bit-identical between the two, and the new tests and a selection of suites pass (see
+  "x86-64" under "Results"). Timings taken there are of x86-64 code translated by Rosetta, including the code tlib
+  generates, so they only show the direction. What was measured on arm64 will not carry over one to one:
   - **Topics 8 and 12 do nothing on x86-64 hosts**; the i386 backend already has all of it.
   - **Topic 6 will gain less there.** On arm64 hosts every guest store called the store helper and with it
     `helper_mark_tbs_as_dirty`; on x86-64 hosts only slow-path stores (peripherals, pages with code, TLB misses)
@@ -140,11 +142,10 @@ Needs your decision:
 11. **Topic 9, first commit (MPP):** correct by my reading of the specification and of `get_physical_address` /
     `pmp.c`, but its gain alone is within noise (it removes 2.5 % of the flushes). It is separate from the SUM
     commit so that upstream can take or drop it.
-12. **x86-64.** Most of the new gain (topics 11, 13 and 14) is host-independent code that I could only measure on
-    arm64. An x86-64 Linux machine in OrbStack would let me at least run the tests and the bit-identity checks
-    there (timings under Rosetta would only be indicative), but it needs Rosetta, which is not installed on this
-    Mac (`softwareupdate --install-rosetta`, a system change with a licence prompt). Install it, or point me at a
-    real x86-64 host, and I will fill that column.
+12. **x86-64: correctness is checked now, real timings are still missing.** Rosetta is installed (you asked;
+    the command accepts Apple's licence) and the OrbStack machine `renode-x64` exists. For numbers that mean
+    something upstream, a real x86-64 host is still needed: `tools/perf/suite.sh` and the `a64-final*.sh` scripts
+    run there unchanged.
 13. **Topic 2 as the default: done** (you asked for it on 2026-12-01). It is a separate commit, so upstream can
     take topic 2 with or without it. With it nothing changed in the results: all 14 configurations bit-identical,
     unit tests and Robot suites as before (see the log). What to tell upstream is in proposal 2.
@@ -518,7 +519,32 @@ Earlier v1.17.0 numbers on H2 are in the log (they used the short warm-up).
 
 ### x86-64
 
-Not measured: no x86-64 host was available.
+No x86-64 hardware. Since 2026-12-01 there is an x86-64 Linux machine under Rosetta on the same M1 (OrbStack,
+Ubuntu 24.04, .NET 10.0.404), which runs the i386 TCG backend of tlib; `master` (71b928b3) and the full stack
+(tlib `cbc8e944`, infrastructure `e21fa3e40`, i.e. with topic 2 as the default) were built there.
+
+- **Bit-identical:** all 14 configurations give the same UART output, executed instructions and PC per CPU and RAM
+  hash for pristine `master` and the full stack (translation cache of 128 MiB).
+- **Robot** on the full stack: the four new tests (`arm-arithmetic-flags`, `arm-domain-access-control`, `riscv-sum`,
+  `time-source-thread-execution`), `mpu`, `pmp`, `tb_overwrite`, `memory-invalidation`, `arm-thumb`, `arm-ge-flag`,
+  `arm-performance-monitoring-unit` and the platform suites `Zedboard`, `SiFive-FU540`, `NRF52840` and
+  `STM32F4_Discovery`: 124 tests, 122 pass, 1 skipped, 1 failed (`Zedboard.Should Ping Over TAP`: no TAP device in
+  the machine).
+- **Timings, indicative only** (n=3, `perf-results/x64-rosetta-quick.jsonl`; no option set; everything, including
+  the code tlib generates, is x86-64 code translated by Rosetta, which makes code generation far more expensive
+  than on real hardware):
+
+  | Workload | `master` | all (topic 2 as the default) |
+  |---|---|---|
+  | W2 MPU, Zephyr-style | 1.28 ± 0.31 | 6.30 ± 0.08 |
+  | W3 Cortex-A9, PMU off | 1.34 ± 0.07 | 3.64 ± 0.04 |
+  | W1b hub, serial, 20 µs | 0.132 ± 0.002 | 0.474 ± 0.009 |
+  | Zedboard Linux, first 3 s | 0.151 ± 0.000 | 0.171 ± 0.001 |
+  | Zedboard Linux, seconds 4 to 8 | 0.385 ± 0.001 | 0.493 ± 0.005 |
+  | HiFive Unleashed Linux, first 3 s | 0.118 ± 0.021 | 0.172 ± 0.002 |
+
+  Topics 8 and 12 are not in play here (aarch64 backend), so what these rows show is the host-independent part:
+  topics 1–7, 9–11, 13, 14 and the default of topic 2.
 
 ### Testing of proposals 11–13
 
@@ -1213,3 +1239,9 @@ Times are local (CET).
 - **22:37** Rosetta installed on request (`softwareupdate --install-rosetta --agree-to-license`); x86-64 OrbStack
   machine `renode-x64` (Ubuntu 24.04, .NET 10.0.404) set up; builds of pristine `master` and of the full stack
   started there.
+- **23:21** x86-64 under Rosetta (`renode-x64`): `master` and the full stack build; all 14 configurations
+  bit-identical between them; Robot selection 122 of 124 (1 skipped, 1 needs a TAP device); indicative timings
+  in "Results". While choosing the suites I found that two names in the lists of proposals 6–10
+  (`HiFive_Unleashed`, `STM32H7`) are not files in `tests/platforms` (the shell pattern had silently matched
+  nothing); removed from the texts. HiFive Unleashed is covered by `SiFive-FU540`, which ran with the RISC-V suites.
+  **State: done.** Topic 2 is the default on `topic/integration`; x86-64 needs real hardware for real numbers.

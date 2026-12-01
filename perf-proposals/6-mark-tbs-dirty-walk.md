@@ -82,6 +82,6 @@ of every CPU, SHA-256 of RAM at a fixed virtual time, fixed seed) for 14 configu
 100 µs, single nRF52840s, nRF52840 + STM32H753, Cortex-M MPU and Cortex-A9 PMU workloads, Cortex-A53 SMP Linux
 (serial), Zedboard Linux, HiFive Unleashed Linux, nRF52840 shell. UnitTests.csproj (629 passed, 6 skipped) and Robot (1182 tests in
 `tests/unit-tests` — including `tb_overwrite`, `memory-invalidation`, `mpu` — and the NRF52840, STM32F4_Discovery,
-Zedboard, ARMv8M, ARMv8M-TrustZone, ARMv8A-Linux, ARMv8R, ARMv8R-PMSA, HiFive_Unleashed, STM32H7 and nucleo_h753zi
+Zedboard, ARMv8M, ARMv8M-TrustZone, ARMv8A-Linux, ARMv8R, ARMv8R-PMSA and nucleo_h753zi
 platform suites): all pass except `Zedboard.Should Ping Over Vmnet Helper`, which needs a host helper and fails
 without the change as well.
