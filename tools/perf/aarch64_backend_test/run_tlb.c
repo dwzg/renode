@@ -129,12 +129,13 @@ int main(void)
     const int index = (guest_page >> TARGET_PAGE_BITS) & (CPU_TLB_SIZE - 1);
     static const int offsets[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 0x10, 0x7fc, 0xff0, 0xff8, 0xff9, 0xffc, 0xffd, 0xffe, 0xfff };
     //  0: valid entry; 1: entry of another page; 2-5: flag bits set; 6: invalid entry;
-    //  7: valid entry, garbage in the upper half of the address register (32-bit guests only)
-    static const target_ulong flags[] = { 0, 0, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 0, 0 };
+    //  7: valid entry, garbage in the upper half of the address register (32-bit guests only);
+    //  8-9: the remaining flag bits below the smallest page size (IO_MEM_EXECUTABLE_IO; TLB_ONE_SHOT once it is moved to bit 7)
+    static const target_ulong flags[] = { 0, 0, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 0, 0, 1 << 6, 1 << 7 };
 
     for(int variant = 0; variant < 3; variant++) {
         for(int mem_index = 0; mem_index < 3; mem_index++) {
-            for(int scenario = 0; scenario < 8; scenario++) {
+            for(int scenario = 0; scenario < 10; scenario++) {
                 if(scenario == 7 && TARGET_LONG_BITS != 32) {
                     continue;
                 }
