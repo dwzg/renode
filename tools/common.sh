@@ -29,6 +29,15 @@ then
 else
     DETECTED_ARCH="i386"
 fi
+# On aarch64 glibc resolves the thread-local variables of libraries loaded with dlopen (the .NET runtime is one)
+# with a slow function call, unless they fit into the surplus of the static TLS area, which is 512 bytes by default.
+# The runtime reads its thread-local data in every lock operation and every access to a thread-static variable.
+# Make the surplus large enough for the runtime; a value set by the user is kept.
+if $ON_LINUX && [ "$DETECTED_ARCH" == "aarch64" ] && [[ "${GLIBC_TUNABLES:-}" != *glibc.rtld.optional_static_tls* ]]
+then
+    export GLIBC_TUNABLES="${GLIBC_TUNABLES:+$GLIBC_TUNABLES:}glibc.rtld.optional_static_tls=4096"
+fi
+
 function get_path {
     if $ON_WINDOWS
     then
