@@ -8,9 +8,10 @@ This is not a performance change. It came out of the work on the aarch64 backend
 inline TLB lookup had the same flaw and a host-side test caught it; it could only be shown on x86-64 once a real
 x86-64 host was available (2026-12-02).
 
-**Status: the bug is demonstrated on a real x86-64 host with pristine `master`. The fix is verified on an arm64
-host with the inline TLB lookup of proposal 8 (which has the same structure). The run of the fix on the x86-64
-host is still open: the host went down before it finished. Do not propose it before that line is updated.**
+**Status: the bug is demonstrated on a real x86-64 host (Ryzen 9 5950X) with pristine `master`. The fix is
+verified with the i386 backend in an x86-64 Linux machine under Rosetta (the real host was down), and on an arm64
+host with the inline TLB lookup of proposal 8. A run of the fix on real x86-64 hardware would be the last
+confirmation; nothing in the result depends on timing.**
 
 ## Issue
 
@@ -58,8 +59,9 @@ Hosts with the aarch64 backend are not affected on `master` (no inline lookup th
 | unaligned 8-byte load from the accessible part, at +4 | load address misaligned | **no trap** |
 | unaligned 8-byte store to the accessible part, at +4 | store address misaligned | **no trap** |
 
-The Cortex-M case in `mpu.robot` (`8-Byte Access To A Small Region Inside A Page Should Fault`) passes on arm64;
-its run on the x86-64 host is open (see "Status").
+The Cortex-M case in `mpu.robot` (`8-Byte Access To A Small Region Inside A Page Should Fault`) passes on arm64 and
+fails on pristine `master` with the i386 backend (x86-64 Linux under Rosetta), together with the same four RISC-V
+cases.
 
 ## PR description
 
@@ -91,4 +93,7 @@ The generated code does not change, only the value of a constant used in C, so t
   configurations of proposal 8, with the default translation cache and with 128 MiB (28 of 28).
 - The host-side emitter test of proposal 8 covers entries with bit 6 and bit 7 set in addition to bits 2 to 5:
   291 708 checks, 0 failed.
-- x86-64 host: open (see "Status").
+- i386 backend (x86-64 Linux under Rosetta), `master` against `master` with the change: the new tests and `mpu`,
+  `pmp`, `hifive1-pmp`, `et171-pmp`, `riscv-external-pmp`: 28 of 33 pass without the change (the five cases
+  above fail), 33 of 33 with it. Guest-visible results bit-identical for the 14 configurations, with both
+  translation cache sizes (28 of 28).

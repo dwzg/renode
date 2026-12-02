@@ -44,7 +44,7 @@ stack on that host too. Tables, and each topic alone, in "Results".
 | 14 | Arm guests: no TLB flush when the domain access control register alternates between two values (tlib `topic/arm-domain-access-tlb`, 1 commit; test in renode `topic/arm-domain-access-test`) | unchanged, no option; host-independent | on top of 1–13: **Zedboard Linux +16 % once user space runs** (seconds 4–8: 3.04 → 3.53; +24 % with the opt-in of topic 2), +8 % in its first 3 s. Linux toggles the register on every kernel entry/exit and user access: 94 000 TLB flushes per virtual second before |
 | 13 | Arm guests: flags of ADD/SUB/CMP/CMN computed inline instead of in a helper (tlib `topic/arm-inline-add-sub-flags`, 1 commit; test in renode `topic/arm-arithmetic-flags-test`) | unchanged, no option; host-independent | on top of 1–12: **MPU workload (Thumb) +14 %**, Cortex-A9 compute +5 %; Zedboard Linux boot unchanged |
 
-| 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64, **x86-64 run of the fix open**; local branches, not pushed yet |
+| 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64 and with the i386 backend under Rosetta (33 of 33 tests, 28 of 28 bit-identical); on `topic/integration` since 2026-12-02 |
 
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
@@ -143,8 +143,9 @@ Needs your decision:
 10. **The bug in the i386 backend is real (shown on H3 on 2026-12-02) and has a fix candidate: proposal 15.** On
     x86-64 hosts an 8-byte access at an address ≡ 4 (mod 8) skips the PMP/MPU check and the alignment trap on a
     page with a region boundary; four of the seven cases of the new RISC-V test fail on pristine `master` there
-    and pass on arm64. The fix (move `TLB_ONE_SHOT` from bit 2 to bit 7) is verified on arm64; **its run on H3 is
-    open** because that host went down while the test ran (unrelated to the test, you told me). It is a
+    and pass on arm64. The fix (move `TLB_ONE_SHOT` from bit 2 to bit 7) is verified on arm64 and, at your suggestion,
+    with the i386 backend under Rosetta, because H3 went down while the test ran there (unrelated to the test,
+    you told me); a run on real x86-64 hardware is the last confirmation still missing. It is a
     correctness fix, not a performance change, so it is your call whether it belongs to this series or is
     reported on its own; I would report it on its own, first.
 11. **Topic 9, first commit (MPP):** correct by my reading of the specification and of `get_physical_address` /
@@ -1388,3 +1389,10 @@ Times are local (CET).
   Text: `perf-proposals/15-tlb-one-shot-flag.md`.
   **State: H3 is offline.** Open for when it is back: the run of the fix and of the Cortex-M case on x86-64, the
   comparison with one topic removed at a time, and profiling for hot spots of the i386 backend path.
+- **13:10–14:00** You asked whether the fix can be tested under Rosetta: yes, it is a correctness test. In
+  `renode-x64`: pristine `master` fails the four RISC-V cases and the Cortex-M case (28 of 33 pass); `master`
+  with the fix passes 33 of 33; the 14 configurations are bit-identical between the two with both cache sizes.
+  Pushed `topic/tlb-one-shot-flag` (tlib `226f7ad3`) and `topic/partial-page-protection-test` (renode
+  `2216510d`), and added both to `topic/integration` (renode `19b58470`, infrastructure `ce09e23a`, tlib
+  `ac07905b`). **State:** H3 still offline; open there: the fix on real hardware, one topic removed at a time,
+  profiling.
