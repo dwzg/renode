@@ -150,6 +150,7 @@
 - tests/unit-tests/real-time-clock-mode.robot
 - tests/platforms/MAX32650.robot
 - tests/unit-tests/pmp.robot
+- tests/unit-tests/tlb-conflict.robot
 - tests/peripherals/SPIMultiplexer.robot
 - tests/unit-tests/hooks.robot
 - tests/unit-tests/riscv-ebreak.robot
