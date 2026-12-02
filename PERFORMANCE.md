@@ -16,8 +16,16 @@ seconds 4–8: 1.72 → 4.56, 2.65×), Cortex-A9 compute 1.94 → 5.40 (**2.78×
 0.293 → 0.713 (**2.43×**), Cortex-A53 SMP Linux boot 0.304 → 0.580 (**1.91×**). The topic branches themselves keep
 topic 2 opt-in; the default is one more commit on a branch of its own (`topic/time-source-thread-default`).
 Without that commit: Cortex-M 1.83×, Zedboard 2.45×, Cortex-A9 1.74×, hub 1.50×, BLE pair 1.05×. A good part of
-the gain of the Linux boots comes from topics 8 and 12 and **applies to arm64 hosts only**; see the notes on x86-64
-below.
+the gain of the Linux boots comes from topics 8 and 12 and **applies to arm64 hosts only**.
+
+**The same on a real x86-64 host (H3, Ryzen 9 5950X, measured 2026-12-02, n=6): the full stack is faster than
+pristine `master` on every workload, by smaller factors.** MPU-heavy Cortex-M 5.22 → 10.97 (**2.10×**), BLE pair,
+serial, 20 µs 2.77 → 20.05 (**7.24×**), nRF52840 + STM32H753 hub, serial, 20 µs 0.365 → 0.725 (**1.99×**),
+Cortex-A9 compute 3.92 → 6.61 (**1.69×**), HiFive Unleashed Linux 0.601 → 0.866 (**1.44×**), Zedboard Linux
+0.850 → 1.087 (**1.28×**; seconds 4–8: 3.37 → 4.55, 1.35×), Cortex-A53 SMP Linux boot 0.572 → 0.633 (**1.11×**).
+Pristine `master` is about twice as fast there as on the M1 for the Linux boots, because the i386 backend always
+had what topics 8 and 12 add on arm64. All 14 configurations are bit-identical between `master` and the full
+stack on that host too. Tables, and each topic alone, in "Results".
 
 | # | Topic (repo, branch) | Default behaviour | Effect |
 |---|---|---|---|
@@ -35,6 +43,8 @@ below.
 | 12 | aarch64 host backend, part 2: TCG frame on the stack, direct branch in `exit_tb`, direct `BL` to helpers (tlib `topic/aarch64-host-codegen-2`, 3 commits on top of topic 8) | unchanged, no option; **arm64 hosts only** | on top of 1–11: Zedboard Linux +7 %, Cortex-A9 compute +4 %, MPU workload +2 %; other boots within noise |
 | 14 | Arm guests: no TLB flush when the domain access control register alternates between two values (tlib `topic/arm-domain-access-tlb`, 1 commit; test in renode `topic/arm-domain-access-test`) | unchanged, no option; host-independent | on top of 1–13: **Zedboard Linux +16 % once user space runs** (seconds 4–8: 3.04 → 3.53; +24 % with the opt-in of topic 2), +8 % in its first 3 s. Linux toggles the register on every kernel entry/exit and user access: 94 000 TLB flushes per virtual second before |
 | 13 | Arm guests: flags of ADD/SUB/CMP/CMN computed inline instead of in a helper (tlib `topic/arm-inline-add-sub-flags`, 1 commit; test in renode `topic/arm-arithmetic-flags-test`) | unchanged, no option; host-independent | on top of 1–12: **MPU workload (Thumb) +14 %**, Cortex-A9 compute +5 %; Zedboard Linux boot unchanged |
+
+| 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64, **x86-64 run of the fix open**; local branches, not pushed yet |
 
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
@@ -73,19 +83,14 @@ Targets:
 
 Not reached / not measured:
 
-- **x86-64: checked for correctness, not measured on real hardware.** With Rosetta installed (2026-12-01) an
-  x86-64 Linux machine in OrbStack builds and runs both pristine `master` and the full stack: all 14
-  configurations are bit-identical between the two, and the new tests and a selection of suites pass (see
-  "x86-64" under "Results"). Timings taken there are of x86-64 code translated by Rosetta, including the code tlib
-  generates, so they only show the direction. What was measured on arm64 will not carry over one to one:
+- **x86-64: measured on real hardware since 2026-12-02** (H3; see "Results"). What carries over and what
+  does not:
   - **Topics 8 and 12 do nothing on x86-64 hosts**; the i386 backend already has all of it.
-  - **Topic 6 will gain less there.** On arm64 hosts every guest store called the store helper and with it
-    `helper_mark_tbs_as_dirty`; on x86-64 hosts only slow-path stores (peripherals, pages with code, TLB misses)
-    do. With topic 8 applied the same holds on arm64, and there **topic 6 is then worth +4 % on the hub
-    workload** (0.675 ± 0.018 → 0.704 ± 0.006, n=6) **and nothing measurable on the Linux boots** (Zedboard
-    0.839 ± 0.028 vs 0.847 ± 0.005, HiFive 0.686 ± 0.062 vs 0.698 ± 0.054). The +11–20 % reported for it earlier
-    were real on arm64 hosts without topic 8, but they are not what an x86-64 host should expect.
-  - Topics 9, 10, 11, 13 and 14 are host-independent code, but measured on arm64 only.
+  - **Topic 6 gains nothing measurable there**, as expected: on x86-64 hosts only slow-path stores (peripherals,
+    pages with code, TLB misses) call the store helper and with it `helper_mark_tbs_as_dirty`. The +11–20 %
+    reported for it were real on arm64 hosts without topic 8 (with topic 8: +4 % on the hub workload).
+  - **Topics 1, 2, 3, 5, 7, 9, 13 and 14 count clearly on x86-64 too**; 4, 10 and 11 are small there and not
+    yet separated from the noise of `master` on that host.
 - **Linux arm64:** only in a VM on the same M1; see "Results" (all fourteen: HiFive 2.23×, Zedboard 1.88×,
   Cortex-A53 boot 1.63×, MPU workload 1.43×, Cortex-A9 compute 1.47×; 6.0× and 4.2× for the last two as single
   machines with the opt-in of topic 2).
@@ -135,17 +140,19 @@ Needs your decision:
    lookup. Dropping that is a one-line change and makes the two hosts behave the same. **I could not measure what it
    costs:** none of my workloads is a multi-core 32-bit Arm machine running software (the Zedboard platform has one
    Cortex-A9, so it is not affected: 0.853 ± 0.012 with the gate, 0.846 ± 0.018 without). Proposal 8 describes both.
-10. **A possible bug in the i386 backend, found while testing topic 8:** the inline TLB comparison lets an 8-byte
-    access at an address ≡ 4 (mod 8) match an entry that has the `TLB_ONE_SHOT` flag (bit 2) set, skipping the
-    re-check the flag is there for. My first aarch64 version had the same flaw and the test caught it; I could not
-    try it on x86-64. The text is at the end of `perf-proposals/8-aarch64-host-codegen.md` if you want to report it.
+10. **The bug in the i386 backend is real (shown on H3 on 2026-12-02) and has a fix candidate: proposal 15.** On
+    x86-64 hosts an 8-byte access at an address ≡ 4 (mod 8) skips the PMP/MPU check and the alignment trap on a
+    page with a region boundary; four of the seven cases of the new RISC-V test fail on pristine `master` there
+    and pass on arm64. The fix (move `TLB_ONE_SHOT` from bit 2 to bit 7) is verified on arm64; **its run on H3 is
+    open** because that host went down while the test ran (unrelated to the test, you told me). It is a
+    correctness fix, not a performance change, so it is your call whether it belongs to this series or is
+    reported on its own; I would report it on its own, first.
 11. **Topic 9, first commit (MPP):** correct by my reading of the specification and of `get_physical_address` /
     `pmp.c`, but its gain alone is within noise (it removes 2.5 % of the flushes). It is separate from the SUM
     commit so that upstream can take or drop it.
-12. **x86-64: correctness is checked now, real timings are still missing.** Rosetta is installed (you asked;
-    the command accepts Apple's licence) and the OrbStack machine `renode-x64` exists. For numbers that mean
-    something upstream, a real x86-64 host is still needed: `tools/perf/suite.sh` and the `a64-final*.sh` scripts
-    run there unchanged.
+12. **x86-64: done on real hardware** (H3, the Ryzen 9 5950X you provided on 2026-12-02): bit-identity, tests and
+    timings for the full stack and for each topic alone are in "Results". The numbers in the proposals are still
+    the M1 ones; for the PR texts I would quote both hosts, and for topics 8 and 12 say "arm64 hosts only".
 13. **Topic 2 as the default: done** (you asked for it on 2026-12-01). It is a separate commit, so upstream can
     take topic 2 with or without it. With it nothing changed in the results: all 14 configurations bit-identical,
     unit tests and Robot suites as before (see the log). What to tell upstream is in proposal 2.
@@ -160,9 +167,12 @@ Needs your decision:
 | H1 `mac` | Apple M1 (4 P + 4 E cores), 16 GB, fanless MacBook Air | macOS 27.0 arm64, native | .NET SDK 8.0.428 (`~/.dotnet`) | primary timing |
 | H2 `vm` | same M1, OrbStack VM, 7 vCPUs, 8 GB | Ubuntu 24.04 arm64, kernel 7.0 (OrbStack) | .NET 8.0.34 (Ubuntu package) | `perf` profiling, secondary timing |
 | H1 `mac`, `master` | same | same | .NET SDK 10.0.404 (`master` targets `net10.0`) | timing on `master` |
-| x86-64 | – | – | – | **not available**: no native x86-64 host; Rosetta/emulated numbers would be meaningless for a JIT emulator |
+| H3 `x86` | AMD Ryzen 9 5950X (16 cores / 32 threads, two L3 groups of 8 cores), 62 GiB; boost and SMT on, `amd-pstate-epp` with governor and energy preference `performance` | CachyOS (rolling), kernel 7.3.6-cachyos, GCC 16.2.1, CMake 4.5.1, Python 3.14 | .NET SDK 10.0 (`dotnet-install.sh`, in `~/renode-perf/dotnet`) | timing and tests on x86-64 since 2026-12-02; driven from H1 over SSH (`h3/*.sh` next to this checkout, runs inside `tmux`) |
 
 H2 has no hardware PMU counters (`perf` works with `cpu-clock` sampling only).
+H3 is a desktop that is also used for other things: I check the load before every measurement and run nothing
+else of mine at the same time. Its `perf` has hardware counters. Tests that need a TAP interface are excluded
+there (`--exclude tap`): Renode asks for root rights through `pkexec`, which waits for a password in a dialog.
 
 ## Method
 
@@ -517,9 +527,102 @@ The gains of topics 8–10 are smaller in the VM than natively (e.g. Zedboard +3
 
 Earlier v1.17.0 numbers on H2 are in the log (they used the short warm-up).
 
-### x86-64
+### x86-64 (H3, Ryzen 9 5950X), upstream `master`, .NET 10
 
-No x86-64 hardware. Since 2026-12-01 there is an x86-64 Linux machine under Rosetta on the same M1 (OrbStack,
+Measured on 2026-12-02. Same sources as on H1: `master` is renode 71b928b3 / infrastructure 55ef62e4e / tlib
+c9eea673; the full stack is `topic/integration` (renode 47279c50, infrastructure e21fa3e40, tlib cbc8e944). No
+option set unless the column says so. Capacity, mean ± sd, n=6, builds interleaved.
+
+**Full stack against pristine `master`** (`perf-results/h3-master-final.jsonl`). "topics 1–14" is the same build
+with `emulation SetGlobalSerialExecutionOnTimeSourceThread false`, i.e. without the new default of topic 2.
+Higher is faster; the factor is against `master`.
+
+| Workload | `master` | topics 1–14 | full stack (default on) |
+|---|---|---|---|
+| W2 MPU, Zephyr-style | 5.221 ± 0.250 | 8.703 ± 0.272 (1.67×) | 10.97 ± 0.19 (**2.10×**) |
+| W2 MPU, FreeRTOS-MPU-style | 5.503 ± 0.741 | 9.944 ± 0.184 (1.81×) | 13.23 ± 0.07 (**2.40×**) |
+| W3 Cortex-A9, PMU off | 3.921 ± 0.289 | 5.705 ± 0.053 (1.45×) | 6.614 ± 0.087 (**1.69×**) |
+| W3 Cortex-A9, PMU on | 3.829 ± 0.274 | 5.578 ± 0.055 (1.46×) | 6.485 ± 0.078 (1.69×) |
+| W3 Cortex-A9, PMU on + overflow IRQs | 2.711 ± 0.261 | 4.437 ± 0.157 (1.64×) | 5.022 ± 0.101 (1.85×) |
+| W4 Zedboard Linux, first 3 s | 0.850 ± 0.018 | 1.014 ± 0.017 (1.19×) | 1.087 ± 0.018 (**1.28×**) |
+| W4 Zedboard Linux, seconds 4 to 8 | 3.370 ± 0.038 | 4.198 ± 0.042 (1.25×) | 4.548 ± 0.052 (**1.35×**) |
+| W4 nRF52840 Zephyr shell | 8.030 ± 0.169 | 14.90 ± 0.77 (1.86×) | 18.68 ± 0.32 (**2.33×**) |
+| W1b nRF52840 + STM32H753 hub, serial, 20 µs | 0.365 ± 0.006 | 0.582 ± 0.010 (1.59×) | 0.725 ± 0.008 (**1.99×**) |
+| W1a BLE pair, serial, 20 µs | 2.768 ± 0.392 | 4.455 ± 1.529 (1.61×) | 20.05 ± 0.21 (**7.24×**) |
+| W1a BLE pair, serial, 10 µs (live link) | 1.416 ± 0.212 | 2.315 ± 0.671 (1.63×) | 11.02 ± 0.11 (**7.78×**) |
+| W1a BLE pair, parallel, default quantum | 30.39 ± 3.15 | 39.60 ± 0.62 (1.30×) | 39.41 ± 1.05 (1.30×; not affected by the default) |
+| W4 HiFive Unleashed Linux (5 harts in parallel) | 0.601 ± 0.042 | 0.801 ± 0.114 (1.33×) | 0.866 ± 0.022 (**1.44×**; within noise of the previous column) |
+| W3 Cortex-A53 SMP Linux boot (4 cores in parallel) | 0.572 ± 0.013 | 0.643 ± 0.014 (1.12×) | 0.633 ± 0.012 (**1.11×**) |
+
+What differs from the M1:
+
+- **Everything is faster with the full stack, by 1.11× to 7.8×, but the factors are smaller than on the M1**
+  (there: 1.9× to 10.7×). The Linux boots show it most: Zedboard 1.28× here against 2.84×, Cortex-A53 1.11×
+  against 1.91×, HiFive 1.44× against 2.43×.
+- **The reason is the baseline.** Pristine `master` is about twice as fast here as on the M1 for the Linux boots
+  (Zedboard 0.850 against 0.437), because the i386 backend always had what topics 8 and 12 add to the aarch64
+  backend (inline TLB lookup, short immediates, direct calls). Those two topics do nothing on this host.
+- **With the full stack the two hosts end up close** for the Linux boots and the hub (Zedboard, first 3 s: 1.087
+  here, 1.244 on the M1; seconds 4–8: 4.55 and 4.56; hub 0.725 and 0.729). The Ryzen is clearly ahead only for
+  the Cortex-M and BLE workloads.
+- **`master` in the default mode is noisy here** (BLE pair 2.01 to 3.04, W2 mode 1 4.06 to 6.24 within six runs):
+  the hand-offs between the CPU thread and the time source thread depend on where the scheduler puts the two
+  threads. With topic 2 as the default the spread is below 2 %.
+
+**Each topic alone on `master`** (`perf-results/h3-master-topics-tlib.jsonl`, `h3-master-topics-infra.jsonl`).
+One build per topic branch, all interleaved with pristine `master`. A cell is bold when the difference of the
+means exceeds the larger standard deviation (the rule of "Method").
+
+| Workload | `master` | 3 MPU | 4 PMU header | 6 dirty walk | 9 RISC-V SUM | 10 save_globals | 11 block prep. | 13 inline flags | 14 DACR |
+|---|---|---|---|---|---|---|---|---|---|
+| W2 MPU, Zephyr-style | 4.979 ± 0.059 | **6.213 ± 0.230 (+25 %)** | 5.054 ± 0.076 | 5.163 ± 0.275 | 5.066 ± 0.164 | 5.069 ± 0.194 | **5.185 ± 0.045 (+4 %)** | **5.383 ± 0.173 (+8 %)** | 5.251 ± 0.205 |
+| W3 Cortex-A9, PMU off | 3.811 ± 0.212 | 4.034 ± 0.152 | **4.188 ± 0.327 (+10 %)** | 3.874 ± 0.168 | 3.966 ± 0.262 | 3.728 ± 0.221 | 3.701 ± 0.164 | **4.357 ± 0.137 (+14 %)** | 3.926 ± 0.073 |
+| W4 Zedboard Linux, first 3 s | 0.863 ± 0.024 | 0.856 ± 0.018 | 0.836 ± 0.021 | 0.852 ± 0.021 | 0.838 ± 0.032 | 0.827 ± 0.008 | 0.841 ± 0.027 | 0.851 ± 0.030 | 0.864 ± 0.023 |
+| W4 Zedboard Linux, seconds 4 to 8 | 3.327 ± 0.038 | 3.336 ± 0.035 | 3.284 ± 0.054 | 3.347 ± 0.019 | 3.313 ± 0.036 | **3.391 ± 0.032 (+2 %)** | 3.368 ± 0.044 | 3.360 ± 0.042 | **3.828 ± 0.036 (+15 %)** |
+| W4 HiFive Unleashed Linux | 0.591 ± 0.041 | 0.605 ± 0.047 | 0.632 ± 0.024 | 0.624 ± 0.033 | **0.708 ± 0.089 (+20 %)** | 0.635 ± 0.042 | 0.627 ± 0.030 | 0.602 ± 0.057 | 0.625 ± 0.053 |
+| W3 Cortex-A53 SMP Linux boot | 0.581 ± 0.021 | 0.573 ± 0.006 | 0.574 ± 0.013 | 0.577 ± 0.025 | 0.564 ± 0.005 | **0.603 ± 0.009 (+4 %)** | 0.590 ± 0.023 | 0.579 ± 0.024 | 0.584 ± 0.023 |
+| W1b hub, serial, 20 µs | 0.362 ± 0.003 | 0.359 ± 0.006 | 0.358 ± 0.006 | 0.364 ± 0.010 | 0.360 ± 0.003 | 0.355 ± 0.018 | 0.360 ± 0.014 | 0.357 ± 0.009 | 0.353 ± 0.012 |
+
+| Workload | `master` | 1 sync round | 2 (with 1; opt-in on) | 7 bus accesses | 5 (with 1, 2; both opt-ins, idle quantum 1 ms) |
+|---|---|---|---|---|---|
+| W1a BLE pair, serial, 20 µs | 2.816 ± 0.108 | **4.560 ± 0.574 (1.62×)** | **18.44 ± 0.64 (6.55×)** | 2.715 ± 0.383 | **64.44 ± 6.76 (22.9×)** |
+| W1a BLE pair, serial, 10 µs (live link) | 1.417 ± 0.071 | **2.100 ± 0.645 (1.48×)** | **10.51 ± 0.49 (7.42×)** | 1.422 ± 0.072 | **55.63 ± 2.08 (39.3×)** |
+| W1b hub, serial, 20 µs | 0.351 ± 0.007 | **0.359 ± 0.002 (+2 %)** | **0.431 ± 0.005 (+23 %)** | **0.509 ± 0.009 (+45 %)** | 0.430 ± 0.005 (as topic 2) |
+| W4 nRF52840 Zephyr shell | 7.354 ± 0.434 | **13.77 ± 2.33 (1.87×)** | **18.17 ± 0.24 (2.47×)** | 7.551 ± 0.387 | **33.69 ± 0.45 (4.58×)** |
+| W2 MPU, Zephyr-style | 4.690 ± 0.245 | **5.575 ± 0.053 (+19 %)** | **6.426 ± 0.102 (+37 %)** | **5.109 ± 0.206 (+9 %)** | 6.412 ± 0.030 (as topic 2) |
+| W3 Cortex-A9, PMU off | 3.861 ± 0.238 | **4.178 ± 0.176 (+8 %)** | **4.362 ± 0.275 (+13 %)** | 3.711 ± 0.267 | 4.480 ± 0.278 (as topic 2) |
+
+What this says about the single topics on x86-64:
+
+- **Count clearly:** 2 (and 1 under it), 5, 7 (hub +45 %), 3 (MPU workload +25 %), 13 (Cortex-A9 +14 %, MPU
+  workload +8 %), 14 (Zedboard once user space runs +15 %; nothing in the first 3 s, where it gave +8 % on the
+  M1), 9 (HiFive +20 %, with one slow run of six in the sample).
+- **Not clear from this table:** 4 (Cortex-A9 with the PMU off +10 %), 10 (Cortex-A53 boot +4 %, Zedboard
+  seconds 4–8 +2 %), 11 (MPU workload +4 %; **nothing for Cortex-A9, where it gave +17–19 % on the M1**). They
+  pass the rule, but so do effects that cannot be real, see the last point.
+- **Nothing measurable:** 6, as predicted (on x86-64 only slow-path stores reach `helper_mark_tbs_as_dirty`).
+- **Not applicable:** 8 and 12 (they change `tcg/aarch64` only).
+- **The noise of `master` is larger than the rule assumes.** Two cells show it: topic 3 (MPU registers) is
+  +6 % on the Cortex-A9 workload, which has no MPU, and in the first-3-seconds Zedboard row every topic is 0–4 %
+  below `master`, including topic 9, which changes RISC-V code only. The CPU-bound rows have a standard deviation
+  of 5–6 % on `master` because of the thread hand-offs, and six runs do not pin the mean down better than that.
+  Effects below about 10 % need the comparison on top of the full stack, where the spread is 1–2 %.
+
+**Correctness on H3:**
+
+- **Bit-identical:** pristine `master` against the full stack, all 14 configurations, with the default
+  translation cache and with 128 MiB from the start: 28 of 28 identical.
+- **Unit tests** on the full stack: 635 tests, 629 pass, 6 skipped.
+- **Robot** on the full stack, the same selection as on H1 (120 suites, 1 199 tests): 1 196 pass, 1 skipped, 2
+  fail. `Zedboard.Should Ping Over TAP` needs root rights (see "Hosts"); `signal_handling.Should Quit On Sigint`
+  fails on pristine `master` on this host in the same way (twice of twice on each build).
+- **Robot, RISC-V and multi-core suites** (84 tests): 83 pass; the one failure is another TAP test
+  (`zynqmp.Should Ping Over TAP Using An Ethernet Adapter Behind The SMMUv3`).
+- The build has no warnings from GCC 16.2; a full build takes about a minute.
+
+### x86-64 under Rosetta (2026-12-01, superseded by the section above)
+
+Before H3 existed there was an x86-64 Linux machine under Rosetta on the same M1 (OrbStack,
 Ubuntu 24.04, .NET 10.0.404), which runs the i386 TCG backend of tlib; `master` (71b928b3) and the full stack
 (tlib `cbc8e944`, infrastructure `e21fa3e40`, i.e. with topic 2 as the default) were built there.
 
@@ -1245,3 +1348,43 @@ Times are local (CET).
   (`HiFive_Unleashed`, `STM32H7`) are not files in `tests/platforms` (the shell pattern had silently matched
   nothing); removed from the texts. HiFive Unleashed is covered by `SiFive-FU540`, which ran with the RISC-V suites.
   **State: done.** Topic 2 is the default on `topic/integration`; x86-64 needs real hardware for real numbers.
+
+### Day 4 (2026-12-02): a real x86-64 host (H3)
+
+- **07:20** You gave me SSH access to a Ryzen 9 5950X running CachyOS (H3). Checked the environment read-only
+  first (another test of yours was running), started on your go. I stay on the Mac and drive H3 over SSH;
+  everything long runs in `tmux` there (`h3/run.sh`, `h3/wait.sh`; the scripts are local, not in the repository,
+  because they contain the address of the machine).
+- **07:24** Set-up: `tmux` from the package manager (the only system change), .NET 10 SDK, a Python environment
+  and the sources under `~/renode-perf`. The login shell there is fish, so scripts go to `bash` explicitly.
+  Pristine `master` and `topic/integration` build without warnings with GCC 16.2 and CMake 4.5, in about a minute
+  each.
+- **07:34** Bit-identity, pristine `master` against the full stack: 28 of 28 (14 configurations, two translation
+  cache sizes).
+- **08:17** Benchmarks, n=6, three columns (`perf-results/h3-master-final.jsonl`): the full stack is faster
+  than `master` on every workload, 1.11× (Cortex-A53 boot) to 7.8× (BLE pair, 10 µs). Table in "Results".
+- **08:17–10:50** Unit tests 629/635 (6 skipped). Robot: 1 199 tests, 1 196 pass, 1 skipped, 2 fail (TAP;
+  `signal_handling`, which fails on `master` there too). RISC-V and multi-core suites 83 of 84 (TAP).
+  **Lost 2 h 20 min here:** `Zedboard.Should Ping Over TAP` made Renode call `pkexec`, which waited for a
+  password, and my waiter only watched for the end of the run. Fixed both: TAP tests are excluded on H3, and
+  the waiter reports a stall when nothing is written for 15 minutes.
+- **10:57–12:40** Each topic alone on `master`: 12 builds, 7 + 6 workloads, n=6
+  (`h3-master-topics-tlib.jsonl`, `h3-master-topics-infra.jsonl`). Clear on x86-64: 1, 2, 3, 5, 7, 9, 13, 14.
+  Small and not separated from the noise of `master` there: 4, 10, 11. Nothing: 6. Not applicable: 8, 12.
+  The noise of `master` in the default mode is larger on this host than the rule of "Method" assumes (a topic
+  that cannot affect a workload shows up with +6 % once), so the small ones need a comparison on top of the
+  full stack; the branches for that (the full stack with one topic reverted, `dev/minus-N` in the local tlib
+  tree) are prepared.
+- **12:41** With an x86-64 host the suspected bug of decision 10 could be tried: wrote
+  `riscv-pmp-partial-page.robot`; on pristine `master` on H3 the four cases with an unaligned 8-byte access
+  fail (no trap), the three controls pass; on arm64 all seven pass. So on x86-64 hosts such accesses skip the
+  PMP check and the alignment trap. Fix candidate: `TLB_ONE_SHOT` from bit 2 to bit 7.
+- **12:43** H3 stopped answering in the middle of the test run of the fix. You told me something else had
+  crashed it. All results had been copied to the Mac before; only that test run was lost.
+- **12:45–13:05** On the Mac instead: the first version of the fix broke `mpu.robot` and `hifive1-pmp.robot`
+  (`get_page_addr_code` relied on the flag being below `IO_MEM_ROM`); with the flag masked there, 36 of 36
+  protection tests pass and all 28 comparisons are bit-identical on the arm64 full stack. Added a Cortex-M case
+  (a `vldr` of a double from a small no-access region) and two flag bits to the emitter test of proposal 8.
+  Text: `perf-proposals/15-tlb-one-shot-flag.md`.
+  **State: H3 is offline.** Open for when it is back: the run of the fix and of the Cortex-M case on x86-64, the
+  comparison with one topic removed at a time, and profiling for hot spots of the i386 backend path.
