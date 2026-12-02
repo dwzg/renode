@@ -44,16 +44,24 @@ stack on that host too. Tables, and each topic alone, in "Results".
 | 14 | Arm guests: no TLB flush when the domain access control register alternates between two values (tlib `topic/arm-domain-access-tlb`, 1 commit; test in renode `topic/arm-domain-access-test`) | unchanged, no option; host-independent | on top of 1–13: **Zedboard Linux +16 % once user space runs** (seconds 4–8: 3.04 → 3.53; +24 % with the opt-in of topic 2), +8 % in its first 3 s. Linux toggles the register on every kernel entry/exit and user access: 94 000 TLB flushes per virtual second before |
 | 13 | Arm guests: flags of ADD/SUB/CMP/CMN computed inline instead of in a helper (tlib `topic/arm-inline-add-sub-flags`, 1 commit; test in renode `topic/arm-arithmetic-flags-test`) | unchanged, no option; host-independent | on top of 1–12: **MPU workload (Thumb) +14 %**, Cortex-A9 compute +5 %; Zedboard Linux boot unchanged |
 
+| 16 | Cheaper reads and writes of peripheral registers (infrastructure `topic/register-access`, 3 commits on top of topic 7) | unchanged, no option; host-independent | on top of 1–15: **register-polling guest (nRF52840 + STM32H753 hub) +21 %** (0.710 → 0.858); nothing measurable for guests with few peripheral accesses |
+| 17 | Victim TLB: pages that share a TLB entry no longer get a new translation on every access (tlib `topic/victim-tlb`, 1 commit; test in renode `topic/victim-tlb-test`) | unchanged, no option; host-independent | on top of 1–16: **hub +6 %** (0.838 → 0.889; its polling loop alternates between two pages with the same TLB index, 1.3 million refills per second before); nothing measurable elsewhere |
+
 | 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64 and with the i386 backend under Rosetta (33 of 33 tests, 28 of 28 bit-identical); on `topic/integration` since 2026-12-02 |
+
+**Round of 2026-12-02, afternoon (topics 16 and 17, measured on the M1 only; the x86-64 host was offline):** both
+came out of a new profile of the stack and both help guests that access peripherals a lot. Together the hub
+workload goes from 0.710 to 0.889 (**+25 %** on top of topics 1–15, 3.4× pristine `master`). Other workloads are
+unchanged within noise. Both are in `topic/integration`.
 
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
 - `dwzg/renode-infrastructure`: `topic/time-sync-round-overhead` → `topic/serial-execution-on-time-source-thread` →
-  `topic/idle-quantum` (stacked), `topic/bus-access-allocations`.
+  `topic/idle-quantum` (stacked), `topic/bus-access-allocations` → `topic/register-access` (stacked).
 - `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
   `topic/mark-tbs-dirty-walk`, `topic/aarch64-host-codegen` → `topic/aarch64-host-codegen-2` (stacked),
   `topic/riscv-sum-tlb`, `topic/tcg-save-globals`, `topic/block-preparation-helper`,
-  `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`.
+  `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`, `topic/tlb-one-shot-flag`, `topic/victim-tlb`.
 - `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/riscv-sum-test` (Robot
   test for topic 9), `topic/arm-arithmetic-flags-test` (Robot test for topic 13), `topic/arm-domain-access-test` (Robot test for topic
   14), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
@@ -691,9 +699,25 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
 | aarch64 backend: `not`, `neg`, `andc`, `orc`, `eqv`, `ext*`, `rotl`/`rotr` as single instructions (tlib branch `dev/aarch64-optional-ops`, local) | W2 3.316 → 3.313; Cortex-A9 3.219 → 3.228 (medians); serial Linux boots, n=8: HiFive 0.608 ± 0.026 → 0.593 ± 0.015, Cortex-A53 0.503 ± 0.014 → 0.510 ± 0.016 | within noise: the expansions they replace are 2–3 cheap instructions and not frequent enough |
 | Looking up the next block from generated code instead of returning to the main loop for indirect and cross-page jumps (a helper with the checks of the inner loop of `cpu_exec` and the jump cache lookup, then the existing `jmp` operation; tlib branch `dev/goto-ptr3`, local) | before topic 14 (n=3): Cortex-A9 compute 3.370 → 3.577 (+6 %), others within noise. On top of topic 14 (n=3): Cortex-A9 3.368 ± 0.023 → 3.460 ± 0.172, with PMU 3.268 → 3.396 ± 0.130; W2 3.730 → 3.725; Zedboard 1.061 → 1.041 and 3.575 → 3.533; **Cortex-A53 boot 0.570 ± 0.018 → 0.527 ± 0.017**; HiFive 0.831 → 0.769 ± 0.051; hub inline 0.725 → 0.734 | a few percent for one compute workload, slower boots (six more TCG operations and a label at every such exit), nothing elsewhere. The round trips that mattered on Zedboard were jump cache misses after TLB flushes, which topic 14 removes at the source |
 | RISC-V: flush only one page for `sfence.vma` with an address | not built | after topic 9 the HiFive boot has ~7 000 flushes per hart in its first 3 s and fewer later; not a measurable share |
+| Guest registers kept in host registers across guest memory accesses (write them back before the access, but do not evict them; callee-saved registers first in the aarch64 allocation order; tlib branch `dev/sync-globals`, local). Built as an upper bound without the reload after a slow-path call that a correct version needs | W2 6.236 ± 0.021 → 6.305 ± 0.050 (+1.1 %); Cortex-A9 5.17 ± 0.49 → 5.44 ± 0.04 and 5.27 ± 0.03 → 5.01 ± 0.34; Zedboard 1.288 → 1.301 ± 0.040; HiFive, Cortex-A53 +1–2 % within noise (n=3) | at most 1 %, and the correct version would be slower than this bound. The reloads it saves are cheap (L1 hits); the generated code is not where the time goes |
 | `MonitorCondition.Waiter`: spin for a bounded time (50 / 200 µs) before blocking (infrastructure branch `dev/spin`, local) | default mode: W2 3.757 → 5.616, Cortex-A9 3.368 → 5.039, BLE pair in parallel 12.8 → 25.3 / 30.4; hub −8 % / +8 %; Cortex-A53 SMP 0 / −5 %; HiFive within noise (n=3) | keeps a second core busy, and upstream switched to blocking on purpose (8a9ad433d). For one CPU, topic 2 gains more (6.200 / 5.410) without spinning. Kept as evidence for the regression report (decision 3) |
 
 ## Open hot spots and ideas (not done)
+
+- **Peripheral accesses, what is left after topics 7, 16 and 17** (profile of the hub workload on H2, 2026-12-02):
+  on Linux arm64 `_dl_tlsdesc_dynamic` is 10 % of all samples (every thread-static access and every `Monitor`
+  enter/exit of the runtime goes through it; the bus keeps its access context in a `ThreadLocal`, takes the lock
+  of the peripheral and the lock of the per-context collection for every access); `SystemBus.ReadDoubleWord` 5 %
+  self, the lookup of the peripheral 4 % (a lock and two dictionary lookups, one of them keyed by the CPU
+  object), the tag lookup 1.6 %, `ReadInner`/`WriteInner` 10 % (mostly the callbacks of the peripheral, inlined).
+  Each of these is one or two percent; a cache of the last peripheral per CPU would remove several at once but
+  needs invalidation on every change of the bus.
+- **TLB conflicts cost a slow-path call even with the victim TLB** (topic 17). Removing them needs a different
+  index function (mixing in higher address bits) or a larger TLB, both in the generated code of every access.
+- **.NET JIT during the first seconds:** `libclrjit` is 15–19 % of the samples of the Linux boots measured from
+  reset. `DOTNET_TieredPGO=0` made the first seconds much faster and the steady state 7 % slower when I tried it
+  on v1.17.0 (see "Tried and rejected"); it may be worth a documented setting for test suites, which are all
+  short runs. Not a code change.
 
 - **tlib imports go through three delegate invocations and a marshalling stub** (`NativeBinder`: wrapper →
   `Delegate.CreateDelegate` over the marshalled delegate's `Invoke` → IL stub, which also saves `errno`). ~8–10 %
@@ -1396,3 +1420,40 @@ Times are local (CET).
   `2216510d`), and added both to `topic/integration` (renode `19b58470`, infrastructure `ce09e23a`, tlib
   `ac07905b`). **State:** H3 still offline; open there: the fix on real hardware, one topic removed at a time,
   profiling.
+
+### Day 4, afternoon (2026-12-02): "more performance for arm64 and x86 hosts" while H3 is offline
+
+- **14:20** You decided the Rosetta result is enough for the fix of proposal 15 (already pushed), and asked for
+  more performance work for both host types while H3 is away. New profile of the full stack on H2 first.
+- **14:40** Experiment: guest registers kept in host registers across guest memory accesses. Upper bound +1 %;
+  rejected (see "Tried and rejected").
+- **15:00** The profile of the hub workload has 60 % of its samples in C#: register framework 20 %, bus 15 %,
+  thread-local storage and locks 15 %. Started with the register framework.
+- **15:10–16:10** Registers: masks computed once, fields without callbacks skipped. First result: **4 % slower**,
+  reproducibly, with bit-identical guest results. Bisected to `ReadInner`; the machine code (`DOTNET_JitDisasm`)
+  showed the `List<T>` enumerators of the remaining loops kept in memory. With arrays for the loops: +15 %.
+  Split into three commits and measured each (n=6): +11 %, +15 %, +21 % on the hub; other workloads unchanged.
+- **16:20–17:00** Verification of topic 16: unit tests 629 of 635 (6 skipped), Robot 1 427 tests with 2 failures
+  that belong to this host (`libgdiplus` missing, vmnet helper), 14 of 14 configurations bit-identical. Pushed
+  `topic/register-access` (infrastructure `8296b551a` on `topic/integration`, renode `dc88719e`).
+- **16:30** `cpu_handle_mmu_fault` is 4.3 % of the hub profile. Counters in a debug build: 1.3 million TLB
+  refills per second of host time on the STM32, 135 flushes in total; the refills alternate between
+  `0x40004400` (USART) and `0x08004438` (literal pool), which share a TLB entry (1 KiB pages, 256 entries).
+- **16:45–17:35** Victim TLB as in QEMU (topic 17). Bit-identical on all 14 configurations (H2). Hub +6.6 %
+  (n=6), but the MPU workload −0.8 % (n=8, both modes): every refill searched the victim TLB. With a flag "used
+  since the last flush" the MPU workload is back to equal and the hub stays at +6 % (n=8). New Robot test
+  `tlb-conflict.robot` (self-modifying code and a PMP change, each through an evicted translation).
+- A measuring trap found on the way: with capacities above 10, the measured window is shorter than the 60 ms
+  for which the monitor's socket writer thread spins after the benchmark command was echoed
+  (`SocketServerProvider.WriterThreadBody`), so that thread shows up with 30–60 % of the samples of such a
+  profile. It runs on another core and does not change the capacity.
+- **17:40–17:55** Verification of topic 17: Robot 1 429 tests with the same 2 host failures, 28 of 28 comparisons
+  bit-identical. Checked the new test against a deliberately broken victim TLB: the PMP case failed as it
+  should, **the self-modifying-code case passed**, because tlib's slow-path stores look for code themselves;
+  changed it so that the store to the code uses the fast path, after which both cases fail on the broken build
+  and pass with and without the real change. Pushed `topic/victim-tlb` (tlib `60235078`),
+  `topic/victim-tlb-test` (renode `48cef67e`) and `topic/integration` (renode `8cd7d0e6`, infrastructure
+  `fa4333423`, tlib `7940fc16`).
+  **State:** topics 16 and 17 are done and integrated; proposals 16 and 17 written. Not measured on x86-64 (H3
+  offline). Still open for H3: the comparison with one topic removed at a time, profiling of the i386 path,
+  numbers for 16 and 17.
