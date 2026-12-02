@@ -46,6 +46,8 @@ stack on that host too. Tables, and each topic alone, in "Results".
 
 | 16 | Cheaper reads and writes of peripheral registers (infrastructure `topic/register-access`, 3 commits on top of topic 7) | unchanged, no option; host-independent | on top of 1–15: **register-polling guest (nRF52840 + STM32H753 hub) +21 %** (0.710 → 0.858); nothing measurable for guests with few peripheral accesses |
 | 17 | Victim TLB: pages that share a TLB entry no longer get a new translation on every access (tlib `topic/victim-tlb`, 1 commit; test in renode `topic/victim-tlb-test`) | unchanged, no option; host-independent | on top of 1–16: **hub +6 %** (0.838 → 0.889; its polling loop alternates between two pages with the same TLB index, 1.3 million refills per second before); nothing measurable elsewhere |
+| 18 | tlib functions are called directly instead of through three delegates and a marshalling stub (infrastructure `topic/native-direct-calls`, 1 commit) | unchanged, no option; host-independent | on top of 1–17: **BLE pair, serial, +3 %** (20 µs: 9.42 → 9.69; 10 µs: 5.00 → 5.16); nothing measurable where the time is not in synchronisation |
+| 19 | **aarch64 Linux hosts only, launcher scripts:** `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=4096`, so that the thread-local data of the .NET runtime is reached without a call into the dynamic linker (renode `topic/linux-arm64-static-tls`, 1 commit) | unchanged; no code change | Linux arm64 VM (H2): **hub +10 %** (0.825 → 0.919 and 0.809 → 0.889); other workloads within noise. Measured in a VM only |
 
 | 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64 and with the i386 backend under Rosetta (33 of 33 tests, 28 of 28 bit-identical); on `topic/integration` since 2026-12-02 |
 
@@ -54,17 +56,23 @@ came out of a new profile of the stack and both help guests that access peripher
 workload goes from 0.710 to 0.889 (**+25 %** on top of topics 1–15, 3.4× pristine `master`). Other workloads are
 unchanged within noise. Both are in `topic/integration`.
 
+**Round of 2026-12-02, evening (topics 18 and 19; the x86-64 host still offline):** two small ones from a profile
+of the BLE pair, where guest code is only 6 % of the samples and the rest is synchronisation. Topic 18 is
+measured on the M1 (+3 % for the pair). Topic 19 is a setting for glibc and only exists on aarch64 Linux; it is
+measured in the Linux VM (+10 % for the hub). Both are in `topic/integration`. The same profiles also show what
+is left for guests that only compute: see the first item of "Open hot spots".
+
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
 - `dwzg/renode-infrastructure`: `topic/time-sync-round-overhead` → `topic/serial-execution-on-time-source-thread` →
-  `topic/idle-quantum` (stacked), `topic/bus-access-allocations` → `topic/register-access` (stacked).
+  `topic/idle-quantum` (stacked), `topic/bus-access-allocations` → `topic/register-access` (stacked), `topic/native-direct-calls`.
 - `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
   `topic/mark-tbs-dirty-walk`, `topic/aarch64-host-codegen` → `topic/aarch64-host-codegen-2` (stacked),
   `topic/riscv-sum-tlb`, `topic/tcg-save-globals`, `topic/block-preparation-helper`,
   `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`, `topic/tlb-one-shot-flag`, `topic/victim-tlb`.
 - `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/riscv-sum-test` (Robot
   test for topic 9), `topic/arm-arithmetic-flags-test` (Robot test for topic 13), `topic/arm-domain-access-test` (Robot test for topic
-  14), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
+  14), `topic/linux-arm64-static-tls` (topic 19), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
   `perf/benchmarks` (the same on v1.17.0, with history).
 - Everything combined, not for upstream: `topic/integration` in all three forks;
   `git clone --recursive -b topic/integration https://github.com/dwzg/renode` builds the measured stack.
@@ -699,13 +707,34 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
 | aarch64 backend: `not`, `neg`, `andc`, `orc`, `eqv`, `ext*`, `rotl`/`rotr` as single instructions (tlib branch `dev/aarch64-optional-ops`, local) | W2 3.316 → 3.313; Cortex-A9 3.219 → 3.228 (medians); serial Linux boots, n=8: HiFive 0.608 ± 0.026 → 0.593 ± 0.015, Cortex-A53 0.503 ± 0.014 → 0.510 ± 0.016 | within noise: the expansions they replace are 2–3 cheap instructions and not frequent enough |
 | Looking up the next block from generated code instead of returning to the main loop for indirect and cross-page jumps (a helper with the checks of the inner loop of `cpu_exec` and the jump cache lookup, then the existing `jmp` operation; tlib branch `dev/goto-ptr3`, local) | before topic 14 (n=3): Cortex-A9 compute 3.370 → 3.577 (+6 %), others within noise. On top of topic 14 (n=3): Cortex-A9 3.368 ± 0.023 → 3.460 ± 0.172, with PMU 3.268 → 3.396 ± 0.130; W2 3.730 → 3.725; Zedboard 1.061 → 1.041 and 3.575 → 3.533; **Cortex-A53 boot 0.570 ± 0.018 → 0.527 ± 0.017**; HiFive 0.831 → 0.769 ± 0.051; hub inline 0.725 → 0.734 | a few percent for one compute workload, slower boots (six more TCG operations and a label at every such exit), nothing elsewhere. The round trips that mattered on Zedboard were jump cache misses after TLB flushes, which topic 14 removes at the source |
 | RISC-V: flush only one page for `sfence.vma` with an address | not built | after topic 9 the HiFive boot has ~7 000 flushes per hart in its first 3 s and fewer later; not a measurable share |
+| `ExceptionKeeper.ThrowExceptions` without the `ThreadLocal` read and LINQ `Any()` in the usual case (a counter of pending exceptions), on top of topic 18 | BLE pair 20 µs 9.69 ± 0.07 → 9.64 ± 0.11, 10 µs 5.16 ± 0.02 → 5.18 ± 0.04 (n=6) | within noise |
 | Guest registers kept in host registers across guest memory accesses (write them back before the access, but do not evict them; callee-saved registers first in the aarch64 allocation order; tlib branch `dev/sync-globals`, local). Built as an upper bound without the reload after a slow-path call that a correct version needs | W2 6.236 ± 0.021 → 6.305 ± 0.050 (+1.1 %); Cortex-A9 5.17 ± 0.49 → 5.44 ± 0.04 and 5.27 ± 0.03 → 5.01 ± 0.34; Zedboard 1.288 → 1.301 ± 0.040; HiFive, Cortex-A53 +1–2 % within noise (n=3) | at most 1 %, and the correct version would be slower than this bound. The reloads it saves are cheap (L1 hits); the generated code is not where the time goes |
 | `MonitorCondition.Waiter`: spin for a bounded time (50 / 200 µs) before blocking (infrastructure branch `dev/spin`, local) | default mode: W2 3.757 → 5.616, Cortex-A9 3.368 → 5.039, BLE pair in parallel 12.8 → 25.3 / 30.4; hub −8 % / +8 %; Cortex-A53 SMP 0 / −5 %; HiFive within noise (n=3) | keeps a second core busy, and upstream switched to blocking on purpose (8a9ad433d). For one CPU, topic 2 gains more (6.200 / 5.410) without spinning. Kept as evidence for the regression report (decision 3) |
 
 ## Open hot spots and ideas (not done)
 
+- **Guests that only compute: the block header is as expensive as the guest code** (profiles on H2, 2026-12-02,
+  build with topics 1–18). `helper_prepare_block_for_execution_and_declare` is 15 % of all samples for the MPU
+  workload and 24–25 % for the Cortex-A9 compute workload, where the generated code is 23–31 % and `cpu_exec`
+  (returns to the main loop) another 13–16 %. The helper is 27 instructions with 9 loads and 5 stores per
+  block: `current_tb`, `exception_index`, `exit_request`, `tb_restart_request`, the three instruction counters
+  and the limit, and `icount` and `dirty_flag` of the block. Doing the same inline as TCG operations was tried
+  twice and makes boots slower (see "Tried and rejected"). Two ways are left, neither done:
+  **(a)** one new TCG operation that each backend emits as about 25 host instructions (no extra TCG operations,
+  so translation does not get slower; needs code in the aarch64 and the i386 backend; my estimate from the
+  rejected inline version is +5 % for the Cortex-A9 workload and +2 % for the MPU workload);
+  **(b)** less work per block: count the block's instructions when it is entered and derive
+  `instructions_count_total_value` instead of updating it per block (by my count about 8 instructions for the counting
+  instead of 14), which changes what the counter fields mean for the PMU, the RISC-V cycle CSRs, the profiler
+  and `cpu_restore_state`. (b) is where the larger gain is and it is the larger change; I would want your
+  opinion, and ideally the maintainers', before doing it.
+- **Synchronisation with small quanta, what is left** (profile of the BLE pair on H2, serial on the time source
+  thread, 20 µs): locks are 29 % of all samples inclusive, over about 20 call sites of 0.4–3 % each
+  (`ExecuteGrantedInterval`, `TimeHandle.WaitUntilDone`, `InnerExecute`, `TryGrantTimeIntervalAndExecuteInline`,
+  `UnlatchAll`, `SealableValue.Seal`, …; `MonitorSmartLock` asks `Monitor.IsEntered` before every enter, 2.3 %).
+  No single site is worth a change on its own.
 - **Peripheral accesses, what is left after topics 7, 16 and 17** (profile of the hub workload on H2, 2026-12-02):
-  on Linux arm64 `_dl_tlsdesc_dynamic` is 10 % of all samples (every thread-static access and every `Monitor`
+  on Linux arm64 `_dl_tlsdesc_dynamic` is 10 % of all samples (topic 19 reduces it to 2.4 % in `_dl_tlsdesc_return`) (every thread-static access and every `Monitor`
   enter/exit of the runtime goes through it; the bus keeps its access context in a `ThreadLocal`, takes the lock
   of the peripheral and the lock of the per-context collection for every access); `SystemBus.ReadDoubleWord` 5 %
   self, the lookup of the peripheral 4 % (a lock and two dictionary lookups, one of them keyed by the CPU
@@ -1457,3 +1486,32 @@ Times are local (CET).
   **State:** topics 16 and 17 are done and integrated; proposals 16 and 17 written. Not measured on x86-64 (H3
   offline). Still open for H3: the comparison with one topic removed at a time, profiling of the i386 path,
   numbers for 16 and 17.
+
+### Day 4, evening (2026-12-02): "grind some more"
+
+(In order; finished at 23:00. I did not note the times of the steps.)
+
+- `NativeBinder`: imports whose signature needs no marshalling are called with an unmanaged `calli` from
+  one dynamic method instead of through three delegates. BLE pair +3 % at 20 µs and at 10 µs (n=6), hub and MPU
+  workload unchanged. A cheaper `ExceptionKeeper.ThrowExceptions` on top: within noise, dropped.
+- Verification of topic 18: 14 of 14 configurations bit-identical. Robot 1 429 tests: the 2 host
+  failures and 2 more with `FileExistsError` in the setup (two jobs of the test runner creating the results
+  directory at the same time; I ran builds in parallel, which made the start slow); both suites pass alone.
+  Pushed `topic/native-direct-calls` (infrastructure `7221c9379`).
+- New profile of the BLE pair on H2: guest code (tlib and generated code) is 6 % of the samples, locks
+  29 % inclusive, `_dl_tlsdesc_dynamic` 17.9 %. The locks are about 20 sites of 0.4–3 % each; nothing to take out
+  on its own.
+- Profiles of the compute workloads on H2: the block header helper is 15 % (MPU workload) and 24–25 %
+  (Cortex-A9) of all samples, as much as the generated code. Written up under "Open hot spots" with the two ways
+  to go on; not started, because the larger one changes the meaning of tlib's instruction counters.
+- `_dl_tlsdesc_dynamic`: `libcoreclr.so` is loaded with `dlopen`, has 504 bytes of TLS, and
+  glibc's surplus for such libraries is 512 bytes by default, so every lock and thread-static access of the
+  runtime calls into the dynamic linker. With `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=4096` the function
+  is gone from the profiles and the hub is +10 % in three series on H2; 16 KiB and 128 KiB are no better. The BLE
+  pair is too noisy in the VM to tell (sd 5–8 %). Put into `tools/common.sh` and the launcher template of the
+  packages for aarch64 Linux (topic 19); Robot in the VM with it: 263 tests, 1 failure (`libgdiplus`).
+  Pushed `topic/linux-arm64-static-tls` (renode `f54fb166`) and `topic/integration` (renode `3e5de619`,
+  infrastructure `88d50081f`, tlib unchanged).
+  **State:** topics 18 and 19 done and integrated, proposals written. For H3 when it is back: numbers for 16, 17
+  and 18, a profile to see whether `__tls_get_addr` matters there the way `_dl_tlsdesc_dynamic` does on arm64,
+  the comparison with one topic removed at a time, profiling of the i386 path.
