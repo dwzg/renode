@@ -1447,7 +1447,7 @@ Times are local (CET).
   for which the monitor's socket writer thread spins after the benchmark command was echoed
   (`SocketServerProvider.WriterThreadBody`), so that thread shows up with 30–60 % of the samples of such a
   profile. It runs on another core and does not change the capacity.
-- **17:40–18:25** Verification of topic 17: Robot 1 429 tests with the same 2 host failures, 28 of 28 comparisons
+- **17:40–17:55** Verification of topic 17: Robot 1 429 tests with the same 2 host failures, 28 of 28 comparisons
   bit-identical. Checked the new test against a deliberately broken victim TLB: the PMP case failed as it
   should, **the self-modifying-code case passed**, because tlib's slow-path stores look for code themselves;
   changed it so that the store to the code uses the fast path, after which both cases fail on the broken build
