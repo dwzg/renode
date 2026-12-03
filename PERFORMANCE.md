@@ -48,6 +48,7 @@ stack on that host too. Tables, and each topic alone, in "Results".
 | 17 | Victim TLB: pages that share a TLB entry no longer get a new translation on every access (tlib `topic/victim-tlb`, 1 commit; test in renode `topic/victim-tlb-test`) | unchanged, no option; host-independent | on top of 1–16: **hub +6 %** (0.838 → 0.889; its polling loop alternates between two pages with the same TLB index, 1.3 million refills per second before); nothing measurable elsewhere |
 | 18 | tlib functions are called directly instead of through three delegates and a marshalling stub (infrastructure `topic/native-direct-calls`, 1 commit) | unchanged, no option; host-independent | on top of 1–17: **BLE pair, serial, +3 %** (20 µs: 9.42 → 9.69; 10 µs: 5.00 → 5.16); nothing measurable where the time is not in synchronisation |
 | 19 | **aarch64 Linux hosts only, launcher scripts:** `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=4096`, so that the thread-local data of the .NET runtime is reached without a call into the dynamic linker (renode `topic/linux-arm64-static-tls`, 1 commit) | unchanged; no code change | Linux arm64 VM (H2): **hub +10 %** (0.825 → 0.919 and 0.809 → 0.889); other workloads within noise. Measured in a VM only |
+| 20 | The block header counts the instructions of a block when it is entered; the total is derived instead of updated per block (tlib `topic/block-instructions-count`, 1 commit on top of topic 11) | unchanged: every reader gets the same values as before, also in the middle of a block; changes what three fields of the CPU state mean | on top of 1–19, M1, n=8: **MPU workload +2.4 %** (6.256 ± 0.038 → 6.405 ± 0.021), **Cortex-A9 compute +4.8 % / +4.9 %** (medians, PMU off / on); boots and hub within noise |
 
 | 15 | **Bug fix, not performance:** 8-byte accesses at addresses ≡ 4 (mod 8) skip the PMP/MPU check on x86-64 hosts (tlib `topic/tlb-one-shot-flag`, 1 commit; tests in renode `topic/partial-page-protection-test`) | fixes guest-visible behaviour on x86-64 hosts | shown on H3 with pristine `master`; fix verified on arm64 and with the i386 backend under Rosetta (33 of 33 tests, 28 of 28 bit-identical); on `topic/integration` since 2026-12-02 |
 
@@ -62,14 +63,21 @@ measured on the M1 (+3 % for the pair). Topic 19 is a setting for glibc and only
 measured in the Linux VM (+10 % for the hub). Both are in `topic/integration`. The same profiles also show what
 is left for guests that only compute: see the first item of "Open hot spots".
 
+**Round of 2026-12-03 (topic 20; both ways to make the block header cheaper tried, as asked):** cheaper counting
+(way (b)) is kept: +2.4 % for the MPU workload and +5 % for the Cortex-A9 compute workload, bit-identical, boots
+within noise; it is in `topic/integration`. A header generated inline by the aarch64 backend (way (a)) is
+rejected: on top of (b) it adds 3–4 % for the Cortex-A9 workload only and makes the Zedboard boot 5 % slower,
+because every block gets larger and the translation cache fills sooner (see "Tried and rejected").
+
 Where things are (all based on upstream `master`: renode 71b928b3, infrastructure 55ef62e4e, tlib c9eea673):
 
 - `dwzg/renode-infrastructure`: `topic/time-sync-round-overhead` → `topic/serial-execution-on-time-source-thread` →
   `topic/idle-quantum` (stacked), `topic/bus-access-allocations` → `topic/register-access` (stacked), `topic/native-direct-calls`.
 - `dwzg/tlib`: `topic/arm-mpu-tlb-flush`, `topic/arm-pmu-block-header`, `topic/is-idle-export`,
   `topic/mark-tbs-dirty-walk`, `topic/aarch64-host-codegen` → `topic/aarch64-host-codegen-2` (stacked),
-  `topic/riscv-sum-tlb`, `topic/tcg-save-globals`, `topic/block-preparation-helper`,
-  `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`, `topic/tlb-one-shot-flag`, `topic/victim-tlb`.
+  `topic/riscv-sum-tlb`, `topic/tcg-save-globals`,
+  `topic/arm-inline-add-sub-flags`, `topic/arm-domain-access-tlb`, `topic/tlb-one-shot-flag`, `topic/victim-tlb`,
+  `topic/block-preparation-helper` → `topic/block-instructions-count` (stacked).
 - `dwzg/renode`: `topic/time-source-thread-tests` (Robot test for topics 2 and 5), `topic/riscv-sum-test` (Robot
   test for topic 9), `topic/arm-arithmetic-flags-test` (Robot test for topic 13), `topic/arm-domain-access-test` (Robot test for topic
   14), `topic/linux-arm64-static-tls` (topic 19), `topic/perf-benchmarks` (this file, the proposals, tools and raw results on `master`),
@@ -708,27 +716,25 @@ All on the build with proposals 1–13 applied (tlib `topic/integration` `292abc
 | Looking up the next block from generated code instead of returning to the main loop for indirect and cross-page jumps (a helper with the checks of the inner loop of `cpu_exec` and the jump cache lookup, then the existing `jmp` operation; tlib branch `dev/goto-ptr3`, local) | before topic 14 (n=3): Cortex-A9 compute 3.370 → 3.577 (+6 %), others within noise. On top of topic 14 (n=3): Cortex-A9 3.368 ± 0.023 → 3.460 ± 0.172, with PMU 3.268 → 3.396 ± 0.130; W2 3.730 → 3.725; Zedboard 1.061 → 1.041 and 3.575 → 3.533; **Cortex-A53 boot 0.570 ± 0.018 → 0.527 ± 0.017**; HiFive 0.831 → 0.769 ± 0.051; hub inline 0.725 → 0.734 | a few percent for one compute workload, slower boots (six more TCG operations and a label at every such exit), nothing elsewhere. The round trips that mattered on Zedboard were jump cache misses after TLB flushes, which topic 14 removes at the source |
 | RISC-V: flush only one page for `sfence.vma` with an address | not built | after topic 9 the HiFive boot has ~7 000 flushes per hart in its first 3 s and fewer later; not a measurable share |
 | `icount` of a translated block moved next to `dirty_flag` (into padding of `TranslationBlock`), so that the block header and the block lookup read one cache line of the block's descriptor instead of two (tlib branch `dev/tb-layout`, local) | n=6: MPU workload 6.241 ± 0.039 → 6.212 ± 0.020; Cortex-A9 5.424 ± 0.012 → 5.422 ± 0.070, with PMU 5.01 ± 0.34 → 5.269 ± 0.014 (one slow run in the base); Zedboard 1.225 ± 0.046 → 1.228 ± 0.042; HiFive 0.725 ± 0.052 → 0.713 ± 0.017; Cortex-A53 0.568 ± 0.033 → 0.545 ± 0.029 (`perf-results/h1-master-tb-layout.jsonl`) | within noise everywhere on the M1 (128-byte cache lines, and the descriptors of hot blocks stay in the cache) |
+| Block header generated inline by the backend: a `block_header` TCG operation emitted by the aarch64 backend as about 20 instructions, the helper called only in the unusual cases (tlib branches `dev/header-op` on top of topic 20 and `dev/header-op-only` without it, local; bit-identical on 14 of 14) | n=5–6, against the build with topics 1–19. Operation alone: Cortex-A9 5.485 ± 0.013 → 5.711 ± 0.031 (+4 %), MPU workload 6.262 → 6.288 (noise), Zedboard boot 1.295 ± 0.015 → 1.207 ± 0.025 (−7 %), HiFive 0.742 → 0.696, Cortex-A53 0.572 ± 0.027 → 0.514 ± 0.022 (−10 %). On top of topic 20, with the slow path in the footer as TCG operations: Cortex-A9 +7 % in total (5.889), Zedboard −5 %, HiFive −8 %, A53 −9 %. With a slow path of four instructions emitted by the backend: Cortex-A9 5.676 → 5.855 (+3 % over topic 20), MPU workload 6.437 → 6.360 (−1 %), Zedboard 1.291 ± 0.006 → 1.228 ± 0.025 (−5 %), HiFive and A53 within noise. With a translation cache of 128 MiB from the start all boots are within noise | faster at steady state for one workload, slower while booting: each block is 60–100 bytes larger, so the cache fills, is flushed and regrown sooner. Third time an inline header loses this way (topic 11 twice); a gain would need the cache growth to be cheaper first |
 | `ExceptionKeeper.ThrowExceptions` without the `ThreadLocal` read and LINQ `Any()` in the usual case (a counter of pending exceptions), on top of topic 18 | BLE pair 20 µs 9.69 ± 0.07 → 9.64 ± 0.11, 10 µs 5.16 ± 0.02 → 5.18 ± 0.04 (n=6) | within noise |
 | Guest registers kept in host registers across guest memory accesses (write them back before the access, but do not evict them; callee-saved registers first in the aarch64 allocation order; tlib branch `dev/sync-globals`, local). Built as an upper bound without the reload after a slow-path call that a correct version needs | W2 6.236 ± 0.021 → 6.305 ± 0.050 (+1.1 %); Cortex-A9 5.17 ± 0.49 → 5.44 ± 0.04 and 5.27 ± 0.03 → 5.01 ± 0.34; Zedboard 1.288 → 1.301 ± 0.040; HiFive, Cortex-A53 +1–2 % within noise (n=3) | at most 1 %, and the correct version would be slower than this bound. The reloads it saves are cheap (L1 hits); the generated code is not where the time goes |
 | `MonitorCondition.Waiter`: spin for a bounded time (50 / 200 µs) before blocking (infrastructure branch `dev/spin`, local) | default mode: W2 3.757 → 5.616, Cortex-A9 3.368 → 5.039, BLE pair in parallel 12.8 → 25.3 / 30.4; hub −8 % / +8 %; Cortex-A53 SMP 0 / −5 %; HiFive within noise (n=3) | keeps a second core busy, and upstream switched to blocking on purpose (8a9ad433d). For one CPU, topic 2 gains more (6.200 / 5.410) without spinning. Kept as evidence for the regression report (decision 3) |
 
 ## Open hot spots and ideas (not done)
 
-- **Guests that only compute: the block header is as expensive as the guest code** (profiles on H2, 2026-12-02,
-  build with topics 1–18). `helper_prepare_block_for_execution_and_declare` is 15 % of all samples for the MPU
-  workload and 24–25 % for the Cortex-A9 compute workload, where the generated code is 23–31 % and `cpu_exec`
-  (returns to the main loop) another 13–16 %. The helper is 27 instructions with 9 loads and 5 stores per
-  block: `current_tb`, `exception_index`, `exit_request`, `tb_restart_request`, the three instruction counters
-  and the limit, and `icount` and `dirty_flag` of the block. Doing the same inline as TCG operations was tried
-  twice and makes boots slower (see "Tried and rejected"). Two ways are left, neither done:
-  **(a)** one new TCG operation that each backend emits as about 25 host instructions (no extra TCG operations,
-  so translation does not get slower; needs code in the aarch64 and the i386 backend; my estimate from the
-  rejected inline version is +5 % for the Cortex-A9 workload and +2 % for the MPU workload);
-  **(b)** less work per block: count the block's instructions when it is entered and derive
-  `instructions_count_total_value` instead of updating it per block (by my count about 8 instructions for the counting
-  instead of 14), which changes what the counter fields mean for the PMU, the RISC-V cycle CSRs, the profiler
-  and `cpu_restore_state`. (b) is where the larger gain is and it is the larger change; I would want your
-  opinion, and ideally the maintainers', before doing it.
+- **Guests that only compute: the block header, what is left after topic 20** (profiles on H2, 2026-12-02,
+  build with topics 1–18: the helper was 15 % of all samples for the MPU workload and 24–25 % for the Cortex-A9
+  compute workload, the generated code 23–31 %, `cpu_exec` another 13–16 %). Topic 20 took the counting from
+  14 to about 8 instructions; the helper is now 23 instructions with 6 loads and 3 stores. Generating it inline
+  is rejected (three attempts, see "Tried and rejected"). What is left in it are four tests per block
+  (`exception_index`, `exit_request`, `tb_restart_request`, `dirty_flag`) and the store of `current_tb`;
+  merging the three request fields into one word would save two loads and two branches but changes who writes
+  them (other threads set `exit_request`). Not started.
+- **Growing the translation cache is what makes larger code slow while booting**: three experiments that made
+  blocks larger lost 5–10 % on the Linux boots and nothing with a cache of 128 MiB from the start. The cache
+  starts small and every time it is full all blocks are thrown away and translated again. A larger start size
+  or growing without a flush would help boots and would make inline code affordable. Not looked into.
 - **Synchronisation with small quanta, what is left** (profile of the BLE pair on H2, serial on the time source
   thread, 20 µs): locks are 29 % of all samples inclusive, over about 20 call sites of 0.4–3 % each
   (`ExecuteGrantedInterval`, `TimeHandle.WaitUntilDone`, `InnerExecute`, `TryGrantTimeIntervalAndExecuteInline`,
@@ -1518,3 +1524,28 @@ Times are local (CET).
   **State:** topics 18 and 19 done and integrated, proposals written. For H3 when it is back: numbers for 16, 17
   and 18, a profile to see whether `__tls_get_addr` matters there the way `_dl_tlsdesc_dynamic` does on arm64,
   the comparison with one topic removed at a time, profiling of the i386 path.
+
+### Day 5, morning (2026-12-03): "try out both approaches" (the block header)
+
+(In order; finished at 09:00. I did not note the times of the steps.)
+
+- (b) Cheaper counting: `instructions_count_value` is increased when a block is entered,
+  `instructions_count_declaration` says how much of it is pending, the total is derived
+  (`instructions_count_total_base`). A substitution of variables, all readers go through two inline functions.
+  14 of 14 configurations bit-identical. First series (n=5): MPU workload +2.5 %, Cortex-A9 +4.2 %.
+- (a) `block_header` TCG operation for the aarch64 backend, on top of (b) and, as a second branch, with the
+  present counting. First build aborted in the register allocator (a constant temporary created before a label
+  is dead after it); fixed. 14 of 14 bit-identical. Compute: +7 % with (b), +4 % alone for Cortex-A9, nothing
+  for the MPU workload. Boots: 5–10 % slower in both variants.
+- Boots with a 128 MiB translation cache: within noise for all builds, so the loss is the cache filling sooner.
+  A variant with a four-instruction slow path emitted by the backend (blocks 60 instead of 100 bytes larger):
+  Zedboard still −5 %. (a) rejected; branches `dev/header-op`, `dev/header-op-only` kept locally.
+- Final series for (b), n=8: MPU workload 6.256 ± 0.038 → 6.405 ± 0.021, Cortex-A9 medians 5.430 → 5.689 and
+  5.270 → 5.527 (PMU on); hub and boots within noise. In three of four Cortex-A9 series one run of eight was
+  15 % low, with either build.
+- Robot on the build with (b), 1 429 tests: the 2 host failures and `VirtIO.Should Boot` /
+  `Should Be Persistent` (terminal tester gave up during the boot); the VirtIO suite passes alone 4 times of 4.
+  It did not fail in the earlier full runs, so I cannot rule out that it is more than load.
+- Topic 20: tlib `topic/block-instructions-count` (`05b51738`, builds on its own), on `topic/integration`
+  (tlib `9bd88832`, infrastructure `98ee23eeb`, renode `fc945b63`; the build is byte-identical to the measured
+  one). Proposal 20 written.
